@@ -3,7 +3,7 @@ services:
     name: hearth-and-word
     runtime: node
     plan: free
-    buildCommand: ""
+    buildCommand: echo "No build step needed"
     startCommand: node server.js
     envVars:
       - key: NODE_VERSION
