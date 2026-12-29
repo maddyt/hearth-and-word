@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=2" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <canvas id="confetti-canvas" aria-hidden="true"></canvas>
@@ -117,11 +117,18 @@
           </div>
           <h3>Tinsel-strations</h3>
           <p>
-            Pictionary meets Telephone. Write a goofy family prompt, pass it around alternating finger-sketches and wild guesses, then gather for the dramatic step-by-step reveal with live reactions.
+            Telephone, but with drawings. No art skills needed; bad drawings are funnier.
           </p>
+          <ol class="how-steps">
+            <li><span aria-hidden="true">✍️</span> Write something silly</li>
+            <li><span aria-hidden="true">🎨</span> Someone draws it</li>
+            <li><span aria-hidden="true">💬</span> Someone else guesses the drawing</li>
+            <li><span aria-hidden="true">😂</span> See how wrong it all went</li>
+          </ol>
           <div class="game-card-actions">
-            <button id="card-host-draw-btn" class="btn btn-cranberry" type="button">Host Live Room</button>
-            <button id="card-couch-draw-btn" class="btn btn-outline" type="button">Pass-the-Phone</button>
+            <button id="card-host-draw-btn" class="btn btn-cranberry" type="button">Play Together</button>
+            <button id="card-couch-draw-btn" class="btn btn-outline" type="button">Share One Phone</button>
+            <button id="card-solo-draw-btn" class="btn btn-outline" type="button">Try It Solo</button>
           </div>
         </article>
       </div>
@@ -197,7 +204,7 @@
             <strong id="lobby-room-code">----</strong>
           </div>
           <button id="lobby-copy-link-btn" class="btn btn-sm" style="background:rgba(250,246,240,0.16); color:#FAF6F0;" type="button">
-            Copy Link
+            Invite Family
           </button>
         </div>
 
@@ -257,7 +264,12 @@
                 <option value="0">Relaxed (No Timer)</option>
               </select>
             </div>
-            <p class="muted" style="font-size:0.84rem;">Tip: For 8 players, every chain runs 8 alternating steps—prompts, sketches, and captions!</p>
+            <ol class="how-steps">
+              <li><span aria-hidden="true">✍️</span> Write something silly</li>
+              <li><span aria-hidden="true">🎨</span> Someone draws it</li>
+              <li><span aria-hidden="true">💬</span> Someone else guesses the drawing</li>
+              <li><span aria-hidden="true">😂</span> See how wrong it all went</li>
+            </ol>
           </div>
 
           <button id="lobby-start-btn" class="btn btn-pine btn-lg btn-block mt-3" type="button">
@@ -334,8 +346,8 @@
   <!-- ═══════════════ MODAL: COUCH PASS-THE-PHONE SETUP ═══════════════ -->
   <div id="modal-couch" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="couch-modal-title">
     <div class="modal">
-      <h3 id="couch-modal-title">Pass-the-Phone Setup</h3>
-      <p class="modal-sub">Play Tinsel-strations on one device around the couch. Add everyone’s name below (2–10 players).</p>
+      <h3 id="couch-modal-title">Share One Phone</h3>
+      <p class="modal-sub">Play Tinsel-strations on one device around the couch. Add everyone’s name (2–12 players), then pass the phone when it asks.</p>
       <div class="setting-group">
         <label for="couch-names-input">Player Names (one per line or comma-separated)</label>
         <textarea id="couch-names-input" class="textarea" rows="4" placeholder="Alex, Maya, Jordan, Sam, Riley, Mom, Dad, Aunt Sue"></textarea>

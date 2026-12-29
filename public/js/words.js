@@ -179,12 +179,43 @@
     return result;
   }
 
+  /**
+   * Tinsel-strations rotation, shared by live rooms and Pass-the-Phone.
+   * Every chain ends on a guess and nobody guesses a chain whose prompt they know.
+   * Small even groups sketch their own prompt first, so the passes still come out right
+   * (with 2 players: write, sketch your own, then guess the other person's).
+   */
+  function drawPlan(n) {
+    const ownSketch = n % 2 === 0 && n <= 6;
+    return { ownSketch, totalSteps: ownSketch ? n + 1 : Math.min(n, 7) };
+  }
+  function drawChainIndex(playerIdx, step, n) {
+    const shift = drawPlan(n).ownSketch ? Math.max(0, step - 1) : step;
+    return (((playerIdx - shift) % n) + n) % n;
+  }
+  function drawStepType(step) {
+    return step === 0 ? 'prompt' : (step % 2 === 1 ? 'draw' : 'caption');
+  }
+  /** What the next player works from: the latest real drawing or text, looking past missed turns. */
+  function drawPrevIndex(entries, step) {
+    const wantDrawing = drawStepType(step) === 'caption';
+    for (let i = step - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (e && !e.skipped && e.content && (e.type === 'draw') === wantDrawing) return i;
+    }
+    return -1;
+  }
+
   const UNIQUE_WORDS = Array.from(new Set(ELFLE_WORDS));
 
   return {
     ELFLE_WORDS: UNIQUE_WORDS,
     DAILY_WORDS,
     TELESTRATIONS_PROMPTS,
+    drawPlan,
+    drawChainIndex,
+    drawStepType,
+    drawPrevIndex,
     getDailyWord,
     evaluateGuess
   };

@@ -1035,6 +1035,40 @@ img { max-width: 100%; display: block; }
 .size-dot { border-radius: 50%; background: var(--ink); }
 
 .tool-actions { display: flex; gap: 6px; }
+.toolbar .swatch { width: 34px; height: 34px; }
+.toolbar .swatch.eraser { width: auto; border-radius: var(--r-full); padding: 0 12px; color: var(--ink); font-size: 0.8rem; font-weight: 600; }
+.toolbar .swatch.active { transform: none; }
+.toolbar .size-btn { width: 40px; height: 40px; }
+.toolbar .btn { min-height: 40px; }
+.draw-stage { display: flex; flex-direction: column; gap: 10px; }
+.draw-stage .canvas-frame { max-width: min(100%, 520px, max(280px, calc((100vh - 430px) * 1.333))); }
+.prompt-banner.long strong { font-size: 1rem; line-height: 1.25; display: block; }
+.draw-shell .draw-header { flex-wrap: nowrap; }
+.draw-shell .draw-header .btn { min-height: 40px; white-space: nowrap; }
+.btn.armed { background: var(--cranberry-soft); color: var(--cranberry); }
+
+.guess-card { display: flex; flex-direction: column; gap: 12px; }
+.guess-card .inline-form { margin: 0; }
+.guess-frame { width: min(100%, 46vh); min-width: 200px; text-align: center; }
+.guess-frame img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
+.guess-frame .muted { padding: 40px 18px; }
+
+.idea-list { display: flex; flex-direction: column; gap: 8px; }
+.idea {
+  text-align: left;
+  padding: 11px 14px;
+  min-height: 44px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-alt);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+}
+.idea.active { border-color: var(--pine); background: var(--pine-soft); }
+
+.how-steps { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 6px; font-size: 0.92rem; }
+.how-steps span { display: inline-block; width: 1.8em; }
 
 /* Privacy Pass Curtain */
 .pass-curtain {
@@ -1070,6 +1104,22 @@ img { max-width: 100%; display: block; }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+.reveal-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.reveal-tabs:empty { display: none; }
+.reveal-controls {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.reveal-row { display: flex; gap: 8px; justify-content: center; }
+.reveal-row .btn { flex: 1; min-height: 44px; }
+
 .chain-step-meta {
   display: flex;
   align-items: center;
@@ -1086,6 +1136,7 @@ img { max-width: 100%; display: block; }
 }
 .chain-step img {
   width: 100%;
+  aspect-ratio: 4 / 3;
   max-height: 360px;
   object-fit: contain;
   background: #fff;
@@ -1379,4 +1430,66 @@ img { max-width: 100%; display: block; }
   @supports (width: 1cqh) {
     .wordle-board { --tile: min(calc((100cqw - 20px) / 5), calc((100cqh - 25px) / 6), 68px); }
   }
+}
+
+/* ── Tinsel-strations on phones: while sketching, the page is the canvas and nothing scrolls ── */
+@media (max-width: 820px), (max-height: 500px) and (orientation: landscape) {
+  .draw-shell .input { font-size: 16px; } /* smaller text makes iPhones zoom the page in */
+
+  html:has(#view-draw.active .draw-stage) { overflow: hidden; overscroll-behavior: none; }
+  body:has(#view-draw.active .draw-stage) .toast-container { top: calc(6px + env(safe-area-inset-top)); }
+  #view-draw.active:has(.draw-stage) {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 60;
+    background: var(--bg);
+    padding: calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right))
+             calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+    animation: none;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .draw-shell:has(.draw-stage) { height: 100%; max-width: 620px; }
+  .draw-stage { height: 100%; gap: 8px; }
+  .draw-stage > * { flex: none; }
+  .draw-stage .prompt-banner { padding: 6px 12px; }
+  .draw-stage .prompt-banner strong { display: block; font-size: 1.1rem; line-height: 1.25; }
+  .draw-stage .canvas-fit { flex: 1 1 0; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
+  .draw-stage .canvas-frame { width: min(100cqw, 133cqh); max-width: none; }
+  .draw-stage .prompt-banner.long strong { font-size: 0.95rem; }
+  .draw-stage .toolbar { padding: 8px 10px; gap: 8px; }
+  .draw-stage .swatches { width: 100%; justify-content: space-between; gap: 4px; }
+}
+
+/* Small or sideways phones: give the height to the canvas */
+@media (max-width: 820px) and (max-height: 580px), (max-height: 500px) and (orientation: landscape) {
+  .draw-stage { gap: 6px; }
+  .draw-stage .prompt-banner { padding: 4px 10px; }
+  .draw-stage .prompt-banner small { display: none; }
+  .draw-stage .prompt-banner strong { font-size: 1rem; }
+  .draw-stage .prompt-banner.long strong { font-size: 0.84rem; }
+  .draw-stage .toolbar { padding: 6px 8px; gap: 6px; }
+  .draw-stage .swatches { flex-wrap: nowrap; }
+  .draw-stage .swatch { width: 28px; height: 28px; }
+  .draw-stage .swatch.eraser { padding: 0 8px; font-size: 0.74rem; }
+  .draw-stage .size-btn { width: 36px; height: 36px; }
+  .draw-stage .toolbar .btn { min-height: 36px; padding: 4px 12px; }
+  .draw-stage #draw-done-btn { padding: 10px 16px; }
+}
+
+/* Held sideways: canvas on the left, tools on the right */
+@media (max-height: 500px) and (orientation: landscape) {
+  .draw-shell:has(.draw-stage) { max-width: 940px; }
+  .draw-stage {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    gap: 6px 12px;
+  }
+  .draw-stage > * { grid-column: 2; }
+  .draw-stage .canvas-fit { grid-column: 1; grid-row: 1 / 5; }
+  .draw-stage .toolbar { align-self: center; }
 }

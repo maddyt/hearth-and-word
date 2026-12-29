@@ -268,7 +268,7 @@
       return `
         <div class="gallery-card" data-gallery-idx="${idx}">
           <div class="gallery-thumb">
-            ${firstImg ? `<img src="${firstImg.content}" alt="${escapeHtml(g.title)}" />` : `<span class="muted">Sketch</span>`}
+            ${firstImg ? `<img src="${escapeHtml(firstImg.content)}" alt="${escapeHtml(g.title)}" />` : `<span class="muted">Sketch</span>`}
           </div>
           <div class="gallery-caption">
             <strong>“${escapeHtml(g.title)}”</strong>
@@ -291,8 +291,8 @@
           <strong>${escapeHtml(e.authorName || 'Player')}</strong> · ${e.type === 'prompt' ? 'Prompt' : e.type === 'draw' ? 'Sketch' : 'Guess'}
         </div>
         ${e.type === 'draw'
-          ? (e.content ? `<img src="${e.content}" alt="Drawing" />` : `<span class="muted">(blank)</span>`)
-          : `<div class="chain-step-text">“${escapeHtml(e.content)}”</div>`}
+          ? (e.content ? `<img src="${escapeHtml(e.content)}" alt="Drawing" />` : `<span class="muted">(missed this turn)</span>`)
+          : e.skipped ? `<span class="muted">(missed this turn)</span>` : `<div class="chain-step-text">“${escapeHtml(e.content)}”</div>`}
       </div>
     `).join('');
     document.getElementById('modal-gallery').classList.add('open');
@@ -314,6 +314,13 @@
     });
   }
 
+  function loadLastSeat(code) {
+    try {
+      const seat = JSON.parse(localStorage.getItem('hw_last_seat'));
+      return seat && seat.code === code ? seat.playerId : null;
+    } catch { return null; }
+  }
+
   async function joinRoom(codeRaw) {
     const code = String(codeRaw || '').trim().toUpperCase();
     if (code.length !== 4) { toast('Enter a 4-letter room code.', 'error'); return; }
@@ -324,7 +331,8 @@
           name: profile.name,
           color: profile.color,
           emoji: profile.emoji,
-          playerId: savedPid
+          playerId: savedPid,
+          lastPlayerId: loadLastSeat(code)
         });
         connectRoom(res.code, res.playerId, res.state);
         toast(`Joined Room ${res.code}!`, 'success');
@@ -337,7 +345,7 @@
     activeRoomCode = code;
     activePlayerId = playerId;
     sessionStorage.setItem(`hw_pid_${code}`, playerId);
-    sessionStorage.setItem('hw_last_room', code);
+    try { localStorage.setItem('hw_last_seat', JSON.stringify({ code, playerId })); } catch {}
 
     document.getElementById('header-room-chip').style.display = 'inline-flex';
     document.getElementById('header-room-code').textContent = code;
@@ -346,11 +354,21 @@
     newUrl.searchParams.set('room', code);
     window.history.replaceState({}, '', newUrl.toString());
 
+    activeRoomState = null;
     handleRoomState(initialState);
+    openStream();
+  }
 
+  function openStream() {
+    if (sse) sse.close();
+    const code = activeRoomCode;
+    const playerId = activePlayerId;
     sse = new EventSource(`/api/rooms/${code}/stream?playerId=${encodeURIComponent(playerId)}`);
     sse.addEventListener('state', e => {
       handleRoomState(JSON.parse(e.data));
+    });
+    sse.addEventListener('error', () => {
+      if (sse && sse.readyState === EventSource.CLOSED) setTimeout(resyncRoom, 1500);
     });
     sse.addEventListener('toast', e => {
       const d = JSON.parse(e.data);
@@ -364,9 +382,37 @@
     });
   }
 
+  // The stream reconnects by itself after a hiccup, but not once the server has said no
+  // (room gone after a restart) or while a phone was asleep. Ask directly in those cases.
+  async function resyncRoom() {
+    const code = activeRoomCode;
+    const playerId = activePlayerId;
+    if (!code) return;
+    let res;
+    try { res = await fetch(`/api/rooms/${code}?playerId=${encodeURIComponent(playerId)}`); } catch { return; }
+    const data = await res.json().catch(() => null);
+    if (activeRoomCode !== code || activePlayerId !== playerId) return;
+    if (res.status === 404 || (res.ok && data && !data.state.players.some(p => p.id === playerId))) {
+      closeRoom();
+      toast(`Room ${code} has ended. Start a new one to keep playing!`, 'error');
+    } else if (res.ok && data) {
+      handleRoomState(data.state);
+      if (!sse || sse.readyState === EventSource.CLOSED) openStream();
+    }
+  }
+
   function leaveRoom() {
+    if (activeRoomCode) api(`/api/rooms/${activeRoomCode}/leave`, 'POST', { playerId: activePlayerId }).catch(() => {});
+    closeRoom();
+  }
+
+  function closeRoom() {
     if (sse) { sse.close(); sse = null; }
-    if (activeRoomCode) sessionStorage.removeItem(`hw_pid_${activeRoomCode}`);
+    if (activeRoomCode) {
+      sessionStorage.removeItem(`hw_pid_${activeRoomCode}`);
+      try { localStorage.removeItem('hw_last_seat'); } catch {}
+    }
+    window.HW_DRAW.reset();
     activeRoomCode = null;
     activePlayerId = null;
     activeRoomState = null;
@@ -379,6 +425,9 @@
   }
 
   function handleRoomState(rs) {
+    // Replies and the live stream can arrive out of order; never step backwards
+    if (!activeRoomCode || rs.code !== activeRoomCode) return;
+    if (activeRoomState && rs.rev < activeRoomState.rev) return;
     activeRoomState = rs;
     if (rs.phase === 'lobby') {
       renderLobby(rs);
@@ -423,6 +472,10 @@
     document.getElementById('lobby-start-btn').style.display = isHost ? '' : 'none';
     document.getElementById('lobby-nonhost-msg').style.display = isHost ? 'none' : '';
     document.getElementById('lobby-host-note').textContent = isHost ? 'You’re the host — pick the game and press Start!' : 'The host is picking tonight’s game.';
+    const startBtn = document.getElementById('lobby-start-btn');
+    const needsFriend = !isElfle && rs.players.filter(p => p.connected).length < 2;
+    startBtn.disabled = needsFriend;
+    startBtn.textContent = needsFriend ? 'Waiting for 1 more player…' : 'Start Game';
   }
 
   async function updateRoomSetting(patch) {
@@ -433,6 +486,14 @@
   async function copyShareLink(code = null) {
     const u = new URL(window.location.origin);
     if (code) u.searchParams.set('room', code);
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+      try {
+        await navigator.share({ title: 'Hearth & Word', text: code ? `Come play with us! Room ${code}` : 'Family game night!', url: u.toString() });
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
     try {
       await navigator.clipboard.writeText(u.toString());
       toast(code ? `Invite link for Room ${code} copied!` : 'Portal invite link copied!', 'success');
@@ -475,6 +536,7 @@
 
     window.HW_DRAW.init({
       api, toast, confetti: burstConfetti, spawnReaction, refreshPortal,
+      onState: handleRoomState,
       onExit: () => {
         if (activeRoomState && activeRoomState.phase.startsWith('draw_')) leaveRoom();
         else { showView('home'); refreshPortal(); }
@@ -507,6 +569,10 @@
     document.getElementById('card-solo-elfle-btn').addEventListener('click', () => { showView('elfle'); window.HW_ELFLE.startBotPractice(portalData.familyWords); });
     document.getElementById('card-host-elfle-btn').addEventListener('click', () => createRoom('elfle'));
     document.getElementById('card-host-draw-btn').addEventListener('click', () => createRoom('telestrations'));
+    document.getElementById('card-solo-draw-btn').addEventListener('click', () => {
+      showView('draw');
+      window.HW_DRAW.startSolo(profile.name, portalData.familyPrompts);
+    });
     document.getElementById('share-portal-btn').addEventListener('click', () => copyShareLink(null));
 
     // Couch modal
@@ -589,6 +655,11 @@
       deferredInstallPrompt = null;
       document.getElementById('install-pwa-btn').style.display = 'none';
     });
+
+    // Back from a locked phone or another app: catch up at once. The slow check also
+    // keeps the free server from dozing off while a room is open.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) resyncRoom(); });
+    setInterval(() => { if (!document.hidden) resyncRoom(); }, 60000);
 
     // Initial load + URL room deep link
     refreshPortal();

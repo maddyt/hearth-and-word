@@ -3,7 +3,7 @@
 An installable (PWA) family game night portal built with **zero external npm dependencies**. Designed for 2–16 players (tailored for your 8-person adult crew!) across two flagship holiday games:
 
 1. **Elf-le** — Daily holiday Wordle + live competitive multiplayer racing (with optional **Snowball Freeze** keyboard sabotage) + solo **Practice vs. Family Bots** mode.
-2. **Tinsel-strations** — Drawing + Word Telephone (*Pictionary* meets *Telestrations*). Supports both **Live Multiplayer Rooms** on everyone's phones and **Pass-the-Phone Couch Mode** on a single device, complete with a dramatic step-by-step Reveal Theater, floating reactions, voting, and a persistent Family Gallery.
+2. **Tinsel-strations** — Drawing + Word Telephone (*Pictionary* meets *Telestrations*). Play in **live rooms** on everyone’s phones, **share one phone** around the couch, or **try it solo** in a minute, complete with a dramatic step-by-step Reveal Theater, floating reactions, voting, and a persistent Family Gallery.
 
 ## Features
 - **One-Tap 4-Letter Room Codes** (e.g., `SNOW`, `PINE`, `BELL`) + shareable invite links (`/?room=SNOW`).
