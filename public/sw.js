@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hearth-and-word-v2';
+const CACHE_NAME = 'hearth-and-word-v3';
 const ASSETS = [
   '/',
   '/index.html',
@@ -8,6 +8,8 @@ const ASSETS = [
   '/js/app.js',
   '/js/elfle.js',
   '/js/draw.js',
+  '/js/enojes-rules.js',
+  '/js/enojes.js',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
