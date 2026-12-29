@@ -278,6 +278,7 @@
     const guess = state.current.toUpperCase();
 
     if (state.mode === 'multiplayer') {
+      const roundKey = state.lastRoundKey;
       state.current = '';
       try {
         await apiFn(`/api/rooms/${state.roomState.code}/elfle/guess`, 'POST', {
@@ -286,7 +287,22 @@
         });
       } catch (err) {
         toastFn(err.message, 'error');
+        // Rejected guess: put the letters back so the player can edit them
+        if (state.lastRoundKey === roundKey && !state.current && !state.solved && !state.failed) {
+          state.current = guess;
+          renderBoard();
+          shakeCurrentRow();
+        }
       }
+      return;
+    }
+
+    const isRealWord = window.HW_DICTIONARY.has(guess)
+      || guess === state.targetWord
+      || window.HW_APP.getFamilyWords().includes(guess);
+    if (!isRealWord) {
+      shakeCurrentRow();
+      toastFn(`${guess} is not in the dictionary. Try another word!`, 'error');
       return;
     }
 
