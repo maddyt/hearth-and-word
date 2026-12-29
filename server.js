@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { ELFLE_WORDS, TELESTRATIONS_PROMPTS, getDailyWord, evaluateGuess } = require('./public/js/words.js');
+const { ELFLE_WORDS, TELESTRATIONS_PROMPTS, getDailyWord, evaluateGuess, drawPlan, drawChainIndex, drawStepType, drawPrevIndex } = require('./public/js/words.js');
 const DICTIONARY = require('./public/js/dictionary.js');
 
 const PORT = process.env.PORT || 3000;
@@ -134,6 +134,7 @@ function pickRandomElfleWord(usedWords = []) {
 function sanitizeRoomForPlayer(room, playerId) {
   const base = {
     code: room.code,
+    rev: room.rev || 0,
     hostId: room.hostId,
     phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal'
     settings: room.settings,
@@ -181,59 +182,63 @@ function sanitizeRoomForPlayer(room, playerId) {
   }
 
   if (room.draw && (room.phase === 'draw_playing' || room.phase === 'draw_reveal')) {
-    const n = room.players.length;
-    const step = room.draw.step;
-    const totalSteps = room.draw.totalSteps;
-    const stepType = step === 0 ? 'prompt' : (step % 2 === 1 ? 'draw' : 'caption');
+    const dr = room.draw;
+    const n = dr.order.length;
+    const step = dr.step;
+    const myIdx = dr.order.findIndex(p => p.id === playerId);
+    // Drawings travel as links, so each phone downloads a picture once
+    const forClient = (entry, c, s) => ({
+      type: entry.type,
+      content: entry.type === 'draw' && entry.content ? `/api/rooms/${room.code}/drawing/${dr.gameId}-${c}-${s}` : entry.content,
+      skipped: !!entry.skipped
+    });
+    base.draw = { gameId: dr.gameId, step, totalSteps: dr.totalSteps, watching: myIdx < 0 };
 
     if (room.phase === 'draw_playing') {
-      const myIdx = room.players.findIndex(p => p.id === playerId);
-      const chainOwnerIdx = myIdx >= 0 ? (myIdx - step + n * 10) % n : 0;
-      const chain = room.draw.chains[chainOwnerIdx];
-      const prevEntry = (chain && step > 0) ? chain.entries[step - 1] : null;
-      const myEntry = (chain && chain.entries[step]) ? chain.entries[step] : null;
-      const submittedIds = room.players
-        .filter((p, idx) => {
-          const cIdx = (idx - step + n * 10) % n;
-          return !!(room.draw.chains[cIdx] && room.draw.chains[cIdx].entries[step]);
-        })
-        .map(p => p.id);
-
-      base.draw = {
-        step,
-        totalSteps,
-        stepType,
-        stepStartedAt: room.draw.stepStartedAt,
-        stepEndsAt: room.draw.stepEndsAt,
-        hasSubmitted: !!myEntry,
-        submittedIds,
-        prevEntry: prevEntry ? { type: prevEntry.type, content: prevEntry.content, authorName: null } : null,
-        starterPrompts: [...store.familyPrompts, ...TELESTRATIONS_PROMPTS].slice(0, 40)
-      };
+      const now = Date.now();
+      const chainIdx = myIdx >= 0 ? drawChainIndex(myIdx, step, n) : -1;
+      const entries = chainIdx >= 0 ? dr.chains[chainIdx].entries : [];
+      const prevIdx = chainIdx >= 0 && step > 0 ? drawPrevIndex(entries, step) : -1;
+      Object.assign(base.draw, {
+        stepType: drawStepType(step),
+        // Time left rather than a clock time: phone clocks can be minutes off
+        remainingMs: dr.stepEndsAt ? Math.max(0, dr.stepEndsAt - now) : null,
+        skipInMs: Math.max(0, dr.stepStartedAt + SKIP_AFTER_MS - now),
+        hasSubmitted: !!entries[step],
+        ownPrompt: step === 1 && drawPlan(n).ownSketch,
+        turns: dr.order.map((p, idx) => {
+          const member = room.players.find(q => q.id === p.id);
+          return {
+            id: p.id,
+            name: p.name,
+            done: !!dr.chains[drawChainIndex(idx, step, n)].entries[step],
+            away: !member || member.clients.size === 0
+          };
+        }),
+        prevEntry: prevIdx >= 0 ? forClient(entries[prevIdx], chainIdx, prevIdx) : null,
+        starterPrompts: step === 0 ? [...store.familyPrompts, ...TELESTRATIONS_PROMPTS].slice(0, 40) : []
+      });
     } else {
-      // Reveal phase: send chains & current reveal cursor + votes
-      base.draw = {
-        step,
-        totalSteps,
-        revealChainIdx: room.draw.revealChainIdx,
-        revealStepIdx: room.draw.revealStepIdx,
-        revealComplete: room.draw.revealComplete,
-        votes: room.draw.votes || {},
-        chains: room.draw.chains.map((c, idx) => ({
+      // Only what has been revealed so far, so nobody's phone is sent spoilers
+      Object.assign(base.draw, {
+        revealChainIdx: dr.revealChainIdx,
+        revealStepIdx: dr.revealStepIdx,
+        votes: dr.votes,
+        chains: dr.chains.map((c, idx) => ({
           id: idx,
           ownerId: c.ownerId,
           ownerName: c.ownerName,
           ownerColor: c.ownerColor,
           savedToGallery: !!c.savedToGallery,
-          entries: c.entries.map(e => ({
-            type: e.type,
-            content: e.content,
+          total: c.entries.length,
+          entries: idx !== dr.revealChainIdx ? [] : c.entries.slice(0, dr.revealStepIdx + 1).map((e, s) => ({
+            ...forClient(e, idx, s),
             authorId: e.authorId,
             authorName: e.authorName,
             authorColor: e.authorColor
           }))
         }))
-      };
+      });
     }
   }
 
@@ -242,6 +247,7 @@ function sanitizeRoomForPlayer(room, playerId) {
 
 function broadcastRoom(room) {
   room.updatedAt = Date.now();
+  room.rev = (room.rev || 0) + 1;
   for (const player of room.players) {
     const payload = `event: state\ndata: ${JSON.stringify(sanitizeRoomForPlayer(room, player.id))}\n\n`;
     for (const res of player.clients) {
@@ -324,23 +330,36 @@ function checkElfleRoundComplete(room) {
 }
 
 // ─── Tinsel-strations Logic ───────────────────────────────────────────────────
+const AWAY_AFTER_MS = Number(process.env.AWAY_AFTER_MS) || 45000; // a locked phone gets this long to come back
+const SKIP_AFTER_MS = Number(process.env.SKIP_AFTER_MS) || 60000; // then anyone who is done may move things along
+const TIMER_GRACE_MS = 6000; // lets phones send their drawing when the timer hits zero
+
+function isAway(player, ms = AWAY_AFTER_MS) {
+  return !player || (player.clients.size === 0 && Date.now() - (player.disconnectedAt || 0) > ms);
+}
+
+function cleanDrawing(content) {
+  const s = String(content || '');
+  return s.length <= 1800000 && /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : '';
+}
+
+/** Returns false when there aren't two people here to play. */
 function startTelestrations(room) {
-  const n = room.players.length;
-  // Keep chain length fun & brisk: for 2..8 players use n steps, capped at 8; ensure ends on a caption when possible
-  let totalSteps = Math.max(3, Math.min(n, 8));
-  if (n === 2) totalSteps = 4; // prompt -> draw -> caption -> draw -> wait; let's make 2p do 4 (prompt, draw, caption, draw) or 3 (prompt, draw, caption)
-  if (n === 2) totalSteps = 3;
-  // Ensure every player gets to see different entries cleanly
+  // Leave out phones that dropped off in the lobby: they'd hold up every step
+  const order = room.players.filter(p => !isAway(p, 10000)).map(({ id, name, color }) => ({ id, name, color }));
+  if (order.length < 2) return false;
   room.draw = {
+    gameId: crypto.randomBytes(6).toString('hex'),
+    order,
     step: 0,
-    totalSteps,
+    totalSteps: drawPlan(order.length).totalSteps,
     stepStartedAt: Date.now(),
-    stepEndsAt: null, // Prompt step has no harsh timer
+    stepEndsAt: null, // Writing steps have no timer
+    drafts: {},
     revealChainIdx: 0,
     revealStepIdx: 0,
-    revealComplete: false,
     votes: {},
-    chains: room.players.map(p => ({
+    chains: order.map(p => ({
       ownerId: p.id,
       ownerName: p.name,
       ownerColor: p.color,
@@ -350,51 +369,88 @@ function startTelestrations(room) {
   };
   room.phase = 'draw_playing';
   broadcastRoom(room);
+  return true;
 }
 
-function advanceDrawStepIfReady(room, force = false) {
-  if (room.phase !== 'draw_playing' || !room.draw) return;
-  const n = room.players.length;
-  const step = room.draw.step;
-  const allSubmitted = room.players.every((p, idx) => {
-    const cIdx = (idx - step + n * 10) % n;
-    return !!(room.draw.chains[cIdx] && room.draw.chains[cIdx].entries[step]);
-  });
-  if (!allSubmitted && !force) return;
+/**
+ * Moves the game on once nobody is left to wait for. Players who left, went away or ran
+ * out of time are filled in, so one missing phone never freezes the room.
+ * Returns true if the step changed.
+ */
+function advanceDraw(room, force = false) {
+  const dr = room.draw;
+  let moved = false;
+  while (room.phase === 'draw_playing') {
+    const n = dr.order.length;
+    const member = p => room.players.find(q => q.id === p.id);
+    // Everyone's phone is off: hold the game until someone is back
+    if (!dr.order.some(p => member(p)?.clients.size > 0)) break;
 
-  // Fill any missing entries if host forced advance
-  if (force) {
-    room.players.forEach((p, idx) => {
-      const cIdx = (idx - step + n * 10) % n;
-      if (!room.draw.chains[cIdx].entries[step]) {
-        const type = step === 0 ? 'prompt' : (step % 2 === 1 ? 'draw' : 'caption');
-        room.draw.chains[cIdx].entries[step] = {
-          type,
-          content: type === 'draw' ? '' : (type === 'prompt' ? TELESTRATIONS_PROMPTS[cIdx % TELESTRATIONS_PROMPTS.length] : '(ran out of time!)'),
-          authorId: p.id,
-          authorName: p.name,
-          authorColor: p.color
-        };
-      }
-    });
-  }
+    const entriesFor = idx => dr.chains[drawChainIndex(idx, dr.step, n)].entries;
+    const missing = dr.order.map((_, idx) => idx).filter(idx => !entriesFor(idx)[dr.step]);
+    const timeUp = dr.stepEndsAt && Date.now() > dr.stepEndsAt + TIMER_GRACE_MS;
+    if (!force && !timeUp && missing.some(idx => !isAway(member(dr.order[idx])))) break;
 
-  if (step + 1 >= room.draw.totalSteps) {
-    room.phase = 'draw_reveal';
-    room.draw.revealChainIdx = 0;
-    room.draw.revealStepIdx = 0;
-    room.draw.revealComplete = false;
-    room.draw.stepEndsAt = null;
-    room.players.forEach(p => recordPlayerStat(p.name, { gamesPlayed: 1 }));
-  } else {
-    room.draw.step += 1;
-    room.draw.stepStartedAt = Date.now();
-    const nextIsDraw = room.draw.step % 2 === 1;
-    const drawSec = Number(room.settings.drawTimer) || 60;
-    room.draw.stepEndsAt = (nextIsDraw && drawSec > 0) ? (Date.now() + drawSec * 1000) : null;
+    const type = drawStepType(dr.step);
+    for (const idx of missing) {
+      const p = dr.order[idx];
+      const content = type === 'prompt'
+        ? TELESTRATIONS_PROMPTS[Math.floor(Math.random() * TELESTRATIONS_PROMPTS.length)]
+        : (type === 'draw' && dr.drafts[p.id]) || '';
+      entriesFor(idx)[dr.step] = { type, content, skipped: !content, authorId: p.id, authorName: p.name, authorColor: p.color };
+    }
+    force = false;
+    moved = true;
+    dr.drafts = {};
+
+    if (dr.step + 1 >= dr.totalSteps) {
+      room.phase = 'draw_reveal';
+      dr.stepEndsAt = null;
+      dr.order.forEach(p => recordPlayerStat(p.name, { gamesPlayed: 1 }));
+    } else {
+      dr.step += 1;
+      dr.stepStartedAt = Date.now();
+      const drawSec = Number(room.settings.drawTimer ?? 60);
+      dr.stepEndsAt = drawStepType(dr.step) === 'draw' && drawSec > 0 ? Date.now() + drawSec * 1000 : null;
+    }
   }
+  return moved;
+}
+
+/** Hands the host's buttons to someone who is here; the room's owner gets them back on return. */
+function ensureHost(room) {
+  const present = room.players.find(p => p.clients.size > 0);
+  const host = room.players.find(p => p.id === room.hostId);
+  if (host && (room.settings.game !== 'telestrations' || !isAway(host))) return false;
+  const next = present || (host ? null : room.players[0]);
+  if (!next || next.id === room.hostId) return false;
+  room.hostId = next.id;
+  if (!host) room.ownerId = next.id;
+  broadcastEvent(room, 'toast', { text: `${next.name} is the host now.`, tone: 'success' });
+  return true;
+}
+
+function leaveRoom(room, player) {
+  if (room.phase.startsWith('elfle_')) {
+    // Race standings still list them; they drop off the roster back in the lobby
+    player.left = true;
+    return;
+  }
+  room.players = room.players.filter(p => p !== player);
+  for (const res of player.clients) res.end();
+  if (room.players.length === 0) { rooms.delete(room.code); return; }
+  ensureHost(room);
+  if (room.phase === 'draw_playing') advanceDraw(room);
   broadcastRoom(room);
 }
+
+setInterval(() => {
+  for (const room of rooms.values()) {
+    const hostChanged = ensureHost(room);
+    const moved = room.phase === 'draw_playing' && advanceDraw(room);
+    if (hostChanged || moved) broadcastRoom(room);
+  }
+}, 2000);
 
 // ─── HTTP Helpers ─────────────────────────────────────────────────────────────
 const MIME = {
@@ -536,7 +592,12 @@ const server = http.createServer(async (req, res) => {
         id,
         title: String(body.title || 'Holiday Masterpiece').slice(0, 90),
         ownerName: String(body.ownerName || 'Family').slice(0, 20),
-        entries: Array.isArray(body.entries) ? body.entries.slice(0, 10) : [],
+        entries: (Array.isArray(body.entries) ? body.entries.slice(0, 10) : []).map(e => ({
+          type: ['prompt', 'draw', 'caption'].includes(e?.type) ? e.type : 'caption',
+          content: e?.type === 'draw' ? cleanDrawing(e.content) : String(e?.content || '').slice(0, 120),
+          skipped: !!e?.skipped,
+          authorName: String(e?.authorName || 'Player').slice(0, 20)
+        })),
         savedAt: Date.now()
       };
       store.gallery.unshift(item);
@@ -565,6 +626,8 @@ const server = http.createServer(async (req, res) => {
       const room = {
         code,
         hostId: playerId,
+        ownerId: playerId,
+        rev: 0,
         phase: 'lobby',
         createdAt: Date.now(),
         updatedAt: Date.now(),
@@ -574,7 +637,7 @@ const server = http.createServer(async (req, res) => {
           snowballs: true,
           drawTimer: 60
         },
-        players: [{ id: playerId, name, color, emoji, score: 0, clients: new Set() }],
+        players: [{ id: playerId, name, color, emoji, score: 0, clients: new Set(), disconnectedAt: Date.now() }],
         elfle: null,
         draw: null
       };
@@ -603,14 +666,25 @@ const server = http.createServer(async (req, res) => {
           'X-Accel-Buffering': 'no'
         });
         player.clients.add(res);
+        if (room.ownerId === playerId) room.hostId = playerId;
         res.write(`event: state\ndata: ${JSON.stringify(sanitizeRoomForPlayer(room, playerId))}\n\n`);
         broadcastRoom(room);
 
         req.on('close', () => {
           player.clients.delete(res);
+          if (player.clients.size === 0) player.disconnectedAt = Date.now();
           broadcastRoom(room);
         });
         return;
+      }
+
+      if (action.startsWith('drawing/') && req.method === 'GET') {
+        const [gameId, c, step] = action.slice(8).split('-');
+        const entry = room.draw && room.draw.gameId === gameId ? room.draw.chains[Number(c)]?.entries[Number(step)] : null;
+        const [, mime, data] = (entry?.type === 'draw' && entry.content.match(/^data:(image\/\w+);base64,(.+)$/)) || [];
+        if (!data) return sendJson(res, 404, { error: 'Drawing not found.' });
+        res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'private, max-age=86400, immutable' });
+        return res.end(Buffer.from(data, 'base64'));
       }
 
       if (action === '' && req.method === 'GET') {
@@ -622,16 +696,20 @@ const server = http.createServer(async (req, res) => {
 
       if (action === 'join' && req.method === 'POST') {
         const name = String(body.name || 'Guest').trim().slice(0, 20) || 'Guest';
-        const existingById = body.playerId ? room.players.find(p => p.id === body.playerId) : null;
+        // A seat remembered from an earlier tab is only reused if that tab is gone
+        const existingById = room.players.find(p => p.id === body.playerId)
+          || room.players.find(p => p.id === body.lastPlayerId && p.clients.size === 0);
         if (existingById) {
           existingById.name = name;
+          existingById.left = false;
           if (body.color) existingById.color = String(body.color).slice(0, 16);
           if (body.emoji) existingById.emoji = String(body.emoji).slice(0, 4);
           broadcastRoom(room);
           return sendJson(res, 200, { code, playerId: existingById.id, state: sanitizeRoomForPlayer(room, existingById.id) });
         }
         if (room.players.length >= 16) return sendJson(res, 400, { error: 'Room is full (16 max).' });
-        if (room.phase !== 'lobby') {
+        // Latecomers can watch a drawing game and play the next one
+        if (room.phase.startsWith('elfle_')) {
           return sendJson(res, 400, { error: 'A game is already in progress in this room. Join between rounds!' });
         }
         const playerId = crypto.randomBytes(8).toString('hex');
@@ -641,7 +719,8 @@ const server = http.createServer(async (req, res) => {
           color: String(body.color || '#B83B3A').slice(0, 16),
           emoji: String(body.emoji || '🎁').slice(0, 4),
           score: 0,
-          clients: new Set()
+          clients: new Set(),
+          disconnectedAt: Date.now()
         });
         broadcastRoom(room);
         return sendJson(res, 200, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
@@ -650,6 +729,11 @@ const server = http.createServer(async (req, res) => {
       const player = room.players.find(p => p.id === body.playerId);
       if (!player) return sendJson(res, 403, { error: 'Not a member of this room.' });
       const isHost = room.hostId === player.id;
+
+      if (action === 'leave' && req.method === 'POST') {
+        leaveRoom(room, player);
+        return sendJson(res, 200, { ok: true });
+      }
 
       if (action === 'settings' && req.method === 'POST') {
         if (!isHost) return sendJson(res, 403, { error: 'Only host can change settings.' });
@@ -664,8 +748,7 @@ const server = http.createServer(async (req, res) => {
       if (action === 'start' && req.method === 'POST') {
         if (!isHost) return sendJson(res, 403, { error: 'Only host can start the game.' });
         if (room.settings.game === 'telestrations') {
-          if (room.players.length < 2) return sendJson(res, 400, { error: 'Need at least 2 players for live Tinsel-strations (or try Pass-the-Phone mode!).' });
-          startTelestrations(room);
+          if (!startTelestrations(room)) return sendJson(res, 400, { error: 'You need one more player. Send the invite, or try it solo from the home page!' });
         } else {
           startElfleMatch(room);
         }
@@ -675,6 +758,7 @@ const server = http.createServer(async (req, res) => {
       if (action === 'back-to-lobby' && req.method === 'POST') {
         if (!isHost) return sendJson(res, 403, { error: 'Only host can return to lobby.' });
         room.phase = 'lobby';
+        room.players = room.players.filter(p => !p.left);
         broadcastRoom(room);
         return sendJson(res, 200, { ok: true });
       }
@@ -762,29 +846,37 @@ const server = http.createServer(async (req, res) => {
       // ── Tinsel-strations Actions ──
       if (action === 'draw/submit' && req.method === 'POST') {
         if (room.phase !== 'draw_playing' || !room.draw) return sendJson(res, 400, { error: 'Not currently in a drawing step.' });
-        const n = room.players.length;
-        const myIdx = room.players.findIndex(p => p.id === player.id);
-        const step = room.draw.step;
-        const chainIdx = (myIdx - step + n * 10) % n;
-        const type = step === 0 ? 'prompt' : (step % 2 === 1 ? 'draw' : 'caption');
-        const content = String(body.content || '').slice(0, type === 'draw' ? 1800000 : 120);
-
-        room.draw.chains[chainIdx].entries[step] = {
+        const dr = room.draw;
+        const myIdx = dr.order.findIndex(p => p.id === player.id);
+        if (myIdx < 0) return sendJson(res, 400, { error: 'You’re in the next round. Sit back and enjoy this one!' });
+        // The game may have moved on while this was being sent; never file it under the wrong step
+        if (body.step !== undefined && body.step !== dr.step) {
+          return sendJson(res, 200, { ok: true, late: true, state: sanitizeRoomForPlayer(room, player.id) });
+        }
+        const type = drawStepType(dr.step);
+        const content = type === 'draw' ? cleanDrawing(body.content) : String(body.content || '').trim().slice(0, 120);
+        if (body.draft) {
+          if (type === 'draw') dr.drafts[player.id] = content;
+          return sendJson(res, 200, { ok: true });
+        }
+        dr.chains[drawChainIndex(myIdx, dr.step, dr.order.length)].entries[dr.step] = {
           type,
-          content: content || (type === 'draw' ? '' : '(blank)'),
+          content,
+          skipped: !content,
           authorId: player.id,
           authorName: player.name,
           authorColor: player.color
         };
 
-        advanceDrawStepIfReady(room, false);
+        advanceDraw(room);
         broadcastRoom(room);
-        return sendJson(res, 200, { ok: true });
+        return sendJson(res, 200, { ok: true, state: sanitizeRoomForPlayer(room, player.id) });
       }
 
       if (action === 'draw/force-next' && req.method === 'POST') {
-        if (!isHost) return sendJson(res, 403, { error: 'Only host can skip ahead.' });
-        advanceDrawStepIfReady(room, true);
+        if (room.phase !== 'draw_playing' || !room.draw || body.step !== room.draw.step) return sendJson(res, 200, { ok: true });
+        if (!isHost && Date.now() - room.draw.stepStartedAt < SKIP_AFTER_MS) return sendJson(res, 403, { error: 'Give them a minute first!' });
+        if (advanceDraw(room, true)) broadcastRoom(room);
         return sendJson(res, 200, { ok: true });
       }
 
@@ -800,8 +892,6 @@ const server = http.createServer(async (req, res) => {
           } else if (room.draw.revealChainIdx + 1 < room.draw.chains.length) {
             room.draw.revealChainIdx += 1;
             room.draw.revealStepIdx = 0;
-          } else {
-            room.draw.revealComplete = true;
           }
         }
         broadcastRoom(room);
