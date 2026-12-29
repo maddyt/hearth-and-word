@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { ELFLE_WORDS, TELESTRATIONS_PROMPTS, getDailyWord, evaluateGuess } = require('./public/js/words.js');
+const DICTIONARY = require('./public/js/dictionary.js');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -685,6 +686,9 @@ const server = http.createServer(async (req, res) => {
         if (!ps || ps.solved || ps.failed) return sendJson(res, 400, { error: 'You already finished this round.' });
         const guess = String(body.guess || '').trim().toUpperCase();
         if (!/^[A-Z]{5}$/.test(guess)) return sendJson(res, 400, { error: 'Enter exactly 5 letters.' });
+        if (!DICTIONARY.has(guess) && guess !== room.elfle.targetWord && !store.familyWords.includes(guess)) {
+          return sendJson(res, 400, { error: `${guess} is not in the dictionary. Try another word!` });
+        }
 
         const evaluation = evaluateGuess(guess, room.elfle.targetWord);
         ps.guesses.push(guess);

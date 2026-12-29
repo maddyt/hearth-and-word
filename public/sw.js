@@ -1,9 +1,10 @@
-const CACHE_NAME = 'hearth-and-word-v1';
+const CACHE_NAME = 'hearth-and-word-v2';
 const ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
   '/js/words.js',
+  '/js/dictionary.js',
   '/js/app.js',
   '/js/elfle.js',
   '/js/draw.js',
