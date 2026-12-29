@@ -1,0 +1,14 @@
+{
+  "name": "hearth-and-word",
+  "version": "1.0.0",
+  "description": "Installable holiday family game portal featuring Elf-le (competitive Wordle race + daily) and Tinsel-strations (drawing + word telephone).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

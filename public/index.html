@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hearth &amp; Word — Family Holiday Game Portal</title>
+  <meta name="description" content="Installable holiday family game night portal featuring Elf-le (daily & live competitive Wordle race) and Tinsel-strations (drawing + word telephone)." />
+  <meta name="theme-color" content="#1E4D3B" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Hearth & Word" />
+
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/icons/favicon.png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <canvas id="confetti-canvas" aria-hidden="true"></canvas>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button id="brand-home-btn" class="brand" type="button" aria-label="Go to Hearth & Word home">
+        <img src="/icons/icon-192.png" alt="Hearth & Word emblem" />
+        <span>
+          <span class="brand-title">Hearth &amp; Word</span>
+          <span class="brand-sub">Family Holiday Portal</span>
+        </span>
+      </button>
+
+      <div class="topbar-actions">
+        <button id="header-room-chip" class="room-chip" type="button" style="display:none;" title="Return to active room">
+          Room <span id="header-room-code">----</span>
+        </button>
+        <button id="install-pwa-btn" class="btn btn-outline btn-sm" type="button" style="display:none;">
+          Install App
+        </button>
+        <button id="profile-btn" class="profile-btn" type="button" aria-label="Edit player profile">
+          <span id="profile-avatar" class="avatar-dot" style="background:#1E4D3B;">🎄</span>
+          <span id="profile-name">Set Name</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ═══════════════ VIEW: HOME PORTAL ═══════════════ -->
+    <section id="view-home" class="view active">
+      <div class="hero">
+        <div>
+          <div class="hero-kicker">Holiday Game Night · 2 to 16 Players</div>
+          <h1>Words, sketches &amp; friendly chaos for the whole table.</h1>
+          <p class="hero-lead">
+            One installable family portal built for living-room laughs and long-distance streaks. Race to crack today’s word or watch a holiday doodle unravel down the chain.
+          </p>
+
+          <div class="join-bar">
+            <button id="home-create-room-btn" class="btn btn-pine btn-lg" type="button">
+              Host Game Night
+            </button>
+            <input id="home-join-code" class="input input-code" type="text" maxlength="4" placeholder="CODE" aria-label="4-letter room code" autocomplete="off" />
+            <button id="home-join-room-btn" class="btn btn-outline btn-lg" type="button">
+              Join Room
+            </button>
+          </div>
+        </div>
+
+        <aside class="daily-feature">
+          <div class="daily-eyebrow" id="daily-feature-meta">Daily Elf-le · Holiday Edition</div>
+          <div class="daily-tiles-preview" aria-hidden="true">
+            <div class="preview-tile cream">M</div>
+            <div class="preview-tile gold">E</div>
+            <div class="preview-tile">R</div>
+            <div class="preview-tile cream">R</div>
+            <div class="preview-tile red">Y</div>
+          </div>
+          <h2 id="daily-feature-title">Today’s 5-Letter Word</h2>
+          <p id="daily-feature-desc">Same puzzle for all 8 family members. Keep your streak alive and drop your grid on the leaderboard.</p>
+          <button id="home-play-daily-btn" class="btn btn-cream btn-lg btn-block" type="button">
+            Play Daily Elf-le
+          </button>
+        </aside>
+      </div>
+
+      <div class="section-label">
+        <h2>Pick Tonight’s Game</h2>
+        <span>Every game works live on phones or solo/couch mode</span>
+      </div>
+
+      <div class="games-grid">
+        <article class="game-card">
+          <div class="game-card-top">
+            <div class="game-icon pine" aria-hidden="true">🟩</div>
+            <span class="game-meta">Word Race · 1–16 Players</span>
+          </div>
+          <h3>Elf-le</h3>
+          <p>
+            Competitive holiday Wordle. Everyone races the same secret word while watching each other’s colored tiles light up live—plus optional <strong>Snowball Freeze</strong> sabotages to frost the leader’s keyboard.
+          </p>
+          <div class="game-card-actions">
+            <button id="card-host-elfle-btn" class="btn btn-pine" type="button">Host Live Race</button>
+            <button id="card-solo-elfle-btn" class="btn btn-outline" type="button">Practice vs. Bots</button>
+            <button id="card-daily-elfle-btn" class="btn btn-ghost" type="button">Daily Puzzle</button>
+          </div>
+        </article>
+
+        <article class="game-card">
+          <div class="game-card-top">
+            <div class="game-icon cranberry" aria-hidden="true">🎨</div>
+            <span class="game-meta">Draw Telephone · 2–16 Players</span>
+          </div>
+          <h3>Tinsel-strations</h3>
+          <p>
+            Pictionary meets Telephone. Write a goofy family prompt, pass it around alternating finger-sketches and wild guesses, then gather for the dramatic step-by-step reveal with live reactions.
+          </p>
+          <div class="game-card-actions">
+            <button id="card-host-draw-btn" class="btn btn-cranberry" type="button">Host Live Room</button>
+            <button id="card-couch-draw-btn" class="btn btn-outline" type="button">Pass-the-Phone</button>
+          </div>
+        </article>
+      </div>
+
+      <!-- Lower Portal Tabs -->
+      <div class="portal-lower">
+        <div class="tab-strip" role="tablist" aria-label="Portal extras">
+          <button class="tab-btn active" data-tab="leaderboard" role="tab" aria-selected="true" type="button">🏆 Leaderboard</button>
+          <button class="tab-btn" data-tab="wordpack" role="tab" aria-selected="false" type="button">✨ Family Word Pack</button>
+          <button class="tab-btn" data-tab="gallery" role="tab" aria-selected="false" type="button">🖼️ Gallery</button>
+        </div>
+
+        <div id="tab-leaderboard" class="tab-panel active card">
+          <div class="row-between">
+            <div>
+              <h3>Holiday Trophy Shelf</h3>
+              <p class="muted">Live scores across Daily Elf-le, Blitz Races, and Tinsel-strations awards.</p>
+            </div>
+            <div id="daily-solvers-badge" class="word-chip" style="display:none;"></div>
+          </div>
+          <div id="leaderboard-list" class="lb-list mt-2"></div>
+        </div>
+
+        <div id="tab-wordpack" class="tab-panel card">
+          <h3>Custom Family Word Pack</h3>
+          <p class="muted">Slip inside jokes, pet names, and family moments right into both games.</p>
+          <div class="pack-grid mt-2">
+            <div>
+              <h4>Elf-le 5-Letter Words</h4>
+              <p class="muted">Added directly to Live Races &amp; Daily rotation.</p>
+              <form id="add-word-form" class="inline-form">
+                <input id="custom-word-input" class="input input-code" style="width:100%; letter-spacing:0.14em; text-align:left;" maxlength="5" placeholder="e.g. UNCLE" aria-label="Add custom 5-letter word" />
+                <button class="btn btn-pine" type="submit">Add</button>
+              </form>
+              <div id="custom-words-list" class="chip-list"></div>
+            </div>
+
+            <div>
+              <h4>Tinsel-strations Prompts</h4>
+              <p class="muted">Shows up as starter ideas for every round.</p>
+              <form id="add-prompt-form" class="inline-form">
+                <input id="custom-prompt-input" class="input" maxlength="90" placeholder="e.g. Dad burning the rolls again" aria-label="Add custom drawing prompt" />
+                <button class="btn btn-cranberry" type="submit">Add</button>
+              </form>
+              <div id="custom-prompts-list" class="chip-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-gallery" class="tab-panel card">
+          <div class="row-between">
+            <div>
+              <h3>Saved Holiday Gallery</h3>
+              <p class="muted">Greatest drawing chains rescued from game night.</p>
+            </div>
+          </div>
+          <div id="gallery-grid" class="gallery-grid mt-2"></div>
+        </div>
+      </div>
+
+      <div id="install-tip" class="install-banner">
+        <p><strong>Tip for family phones:</strong> Open this page in Safari (iPhone) or Chrome (Android) and tap <strong>Share → Add to Home Screen</strong> so it installs like a real app.</p>
+        <button id="share-portal-btn" class="btn btn-outline btn-sm" type="button">Copy Invite Link</button>
+      </div>
+    </section>
+
+    <!-- ═══════════════ VIEW: ROOM LOBBY ═══════════════ -->
+    <section id="view-lobby" class="view">
+      <div class="lobby-header">
+        <div class="code-banner">
+          <div>
+            <span>Room Code</span>
+            <strong id="lobby-room-code">----</strong>
+          </div>
+          <button id="lobby-copy-link-btn" class="btn btn-sm" style="background:rgba(250,246,240,0.16); color:#FAF6F0;" type="button">
+            Copy Link
+          </button>
+        </div>
+
+        <div style="display:flex; gap:8px;">
+          <button id="lobby-leave-btn" class="btn btn-outline" type="button">Leave Room</button>
+        </div>
+      </div>
+
+      <div class="lobby-grid">
+        <div class="card">
+          <div class="row-between">
+            <h2>Players <span id="lobby-player-count" class="muted" style="font-family:var(--font-sans); font-size:1rem;">(0)</span></h2>
+            <span class="muted" id="lobby-waiting-hint">Share the 4-letter code with family</span>
+          </div>
+          <div id="lobby-roster" class="player-roster"></div>
+        </div>
+
+        <div class="card">
+          <h2>Game Setup</h2>
+          <p class="muted mt-1" id="lobby-host-note">Choose tonight’s game and rules.</p>
+
+          <div class="setting-group mt-2">
+            <label>Selected Game</label>
+            <div class="segmented">
+              <button id="set-game-elfle" type="button" class="active">🟩 Elf-le Race</button>
+              <button id="set-game-draw" type="button">🎨 Tinsel-strations</button>
+            </div>
+          </div>
+
+          <div id="settings-elfle">
+            <div class="setting-group">
+              <label for="set-elfle-rounds">Rounds per Match</label>
+              <select id="set-elfle-rounds" class="select">
+                <option value="1">1 Round (Quick Blitz)</option>
+                <option value="3" selected>3 Rounds (Classic)</option>
+                <option value="5">5 Rounds (Championship)</option>
+              </select>
+            </div>
+            <div class="setting-group">
+              <div class="toggle-row">
+                <div>
+                  <strong style="font-size:0.9rem;">❄️ Snowball Sabotage</strong>
+                  <div class="muted" style="font-size:0.78rem;">Earn 1 frost attack per round after 2 guesses</div>
+                </div>
+                <input id="set-elfle-snowballs" type="checkbox" checked style="width:20px; height:20px; accent-color:var(--pine);" />
+              </div>
+            </div>
+          </div>
+
+          <div id="settings-draw" style="display:none;">
+            <div class="setting-group">
+              <label for="set-draw-timer">Sketch Timer</label>
+              <select id="set-draw-timer" class="select">
+                <option value="45">45 seconds (Chaotic)</option>
+                <option value="60" selected>60 seconds (Sweet Spot)</option>
+                <option value="90">90 seconds (Artist Mode)</option>
+                <option value="0">Relaxed (No Timer)</option>
+              </select>
+            </div>
+            <p class="muted" style="font-size:0.84rem;">Tip: For 8 players, every chain runs 8 alternating steps—prompts, sketches, and captions!</p>
+          </div>
+
+          <button id="lobby-start-btn" class="btn btn-pine btn-lg btn-block mt-3" type="button">
+            Start Game
+          </button>
+          <p id="lobby-nonhost-msg" class="muted mt-2" style="text-align:center; display:none;">Waiting for the host to press Start…</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════════ VIEW: ELF-LE (Daily, Practice, Live Race) ═══════════════ -->
+    <section id="view-elfle" class="view">
+      <div class="elfle-topbar">
+        <div>
+          <h2 id="elfle-title">Elf-le</h2>
+          <p id="elfle-subtitle" class="muted">Guess the 5-letter holiday word in 6 tries.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="elfle-host-end-btn" class="btn btn-outline btn-sm" type="button" style="display:none;">End Round</button>
+          <button id="elfle-exit-btn" class="btn btn-ghost btn-sm" type="button">← Exit</button>
+        </div>
+      </div>
+
+      <div id="elfle-layout" class="elfle-layout solo">
+        <div class="elfle-board-wrap">
+          <div id="elfle-status-banner" class="card" style="display:none; width:100%; max-width:460px; text-align:center; padding:18px;"></div>
+
+          <div id="elfle-board" class="wordle-board" aria-label="Elf-le guess grid"></div>
+
+          <div id="elfle-keyboard" class="keyboard" aria-label="On-screen keyboard">
+            <div id="elfle-frost-overlay" class="frost-overlay" style="display:none;">
+              <strong>❄️ FROSTED!</strong>
+              <span id="elfle-frost-text">Tap fast to melt the ice!</span>
+            </div>
+          </div>
+        </div>
+
+        <aside id="elfle-sidebar" class="race-sidebar" style="display:none;"></aside>
+      </div>
+    </section>
+
+    <!-- ═══════════════ VIEW: TINSEL-STRATIONS (Live & Couch Pass-the-Phone) ═══════════════ -->
+    <section id="view-draw" class="view">
+      <div id="draw-content" class="draw-shell"></div>
+    </section>
+  </main>
+
+  <!-- ═══════════════ MODAL: PLAYER PROFILE ═══════════════ -->
+  <div id="modal-profile" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="modal">
+      <h3 id="profile-modal-title">Your Family Tag</h3>
+      <p class="modal-sub">Pick the name, badge, and color your family will see across the leaderboard and game rooms.</p>
+      <div class="setting-group">
+        <label for="input-player-name">Your Name</label>
+        <input id="input-player-name" class="input" type="text" maxlength="18" placeholder="e.g. Maya, Uncle Rob, Mom" />
+      </div>
+      <div class="setting-group">
+        <label>Holiday Token</label>
+        <div id="emoji-picker" class="emoji-picker"></div>
+      </div>
+      <div class="setting-group">
+        <label>Table Color</label>
+        <div id="color-picker" class="color-picker-row"></div>
+      </div>
+      <div class="mt-3" style="display:flex; gap:10px; justify-content:flex-end;">
+        <button id="profile-cancel-btn" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="profile-save-btn" class="btn btn-pine" type="button">Save Profile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ MODAL: COUCH PASS-THE-PHONE SETUP ═══════════════ -->
+  <div id="modal-couch" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="couch-modal-title">
+    <div class="modal">
+      <h3 id="couch-modal-title">Pass-the-Phone Setup</h3>
+      <p class="modal-sub">Play Tinsel-strations on one device around the couch. Add everyone’s name below (2–10 players).</p>
+      <div class="setting-group">
+        <label for="couch-names-input">Player Names (one per line or comma-separated)</label>
+        <textarea id="couch-names-input" class="textarea" rows="4" placeholder="Alex, Maya, Jordan, Sam, Riley, Mom, Dad, Aunt Sue"></textarea>
+      </div>
+      <div class="setting-group">
+        <label for="couch-timer-select">Sketch Timer</label>
+        <select id="couch-timer-select" class="select">
+          <option value="45">45 seconds</option>
+          <option value="60" selected>60 seconds</option>
+          <option value="90">90 seconds</option>
+          <option value="0">Relaxed (No Timer)</option>
+        </select>
+      </div>
+      <div class="mt-3" style="display:flex; gap:10px; justify-content:flex-end;">
+        <button id="couch-cancel-btn" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="couch-start-btn" class="btn btn-cranberry" type="button">Start Couch Game</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ MODAL: GALLERY VIEWER ═══════════════ -->
+  <div id="modal-gallery" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal wide">
+      <div class="row-between">
+        <h3 id="gallery-modal-title">Chain</h3>
+        <button id="gallery-close-btn" class="btn btn-ghost btn-sm" type="button">Close</button>
+      </div>
+      <div id="gallery-modal-body" class="reveal-chain mt-2"></div>
+    </div>
+  </div>
+
+  <script src="/js/words.js"></script>
+  <script src="/js/elfle.js"></script>
+  <script src="/js/draw.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

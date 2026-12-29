@@ -1,0 +1,875 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { ELFLE_WORDS, TELESTRATIONS_PROMPTS, getDailyWord, evaluateGuess } = require('./public/js/words.js');
+
+const PORT = process.env.PORT || 3000;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = path.join(__dirname, 'data');
+const STORE_PATH = path.join(DATA_DIR, 'store.json');
+
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// ─── Persistent JSON Store ────────────────────────────────────────────────────
+const DEFAULT_STORE = {
+  familyWords: [],
+  familyPrompts: [
+    'Grandpa dominating at cards',
+    'Family dog stealing the ham'
+  ],
+  leaderboard: {},
+  dailyCompletions: {},
+  gallery: []
+};
+
+function loadStore() {
+  try {
+    if (fs.existsSync(STORE_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
+      return {
+        ...DEFAULT_STORE,
+        ...parsed,
+        leaderboard: parsed.leaderboard || {},
+        dailyCompletions: parsed.dailyCompletions || {},
+        familyWords: Array.isArray(parsed.familyWords) ? parsed.familyWords : [],
+        familyPrompts: Array.isArray(parsed.familyPrompts) ? parsed.familyPrompts : DEFAULT_STORE.familyPrompts,
+        gallery: Array.isArray(parsed.gallery) ? parsed.gallery : []
+      };
+    }
+  } catch (err) {
+    console.error('Failed to read store.json, starting fresh:', err.message);
+  }
+  return structuredClone(DEFAULT_STORE);
+}
+
+let store = loadStore();
+function saveStore() {
+  try {
+    const tmp = STORE_PATH + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
+    fs.renameSync(tmp, STORE_PATH);
+  } catch (err) {
+    console.error('Failed to save store.json:', err.message);
+  }
+}
+
+function recordPlayerStat(name, updates) {
+  const key = String(name || '').trim().slice(0, 20);
+  if (!key) return;
+  const entry = store.leaderboard[key] || {
+    name: key,
+    elfleWins: 0,
+    elflePoints: 0,
+    dailySolved: 0,
+    dailyStreak: 0,
+    lastDailyDate: null,
+    telestrationsAwards: 0,
+    gamesPlayed: 0
+  };
+  entry.name = key;
+  if (updates.elfleWins) entry.elfleWins += updates.elfleWins;
+  if (updates.elflePoints) entry.elflePoints += updates.elflePoints;
+  if (updates.telestrationsAwards) entry.telestrationsAwards += updates.telestrationsAwards;
+  if (updates.gamesPlayed) entry.gamesPlayed += updates.gamesPlayed;
+  if (updates.dailyDate) {
+    const d = updates.dailyDate;
+    if (entry.lastDailyDate !== d) {
+      const prev = entry.lastDailyDate ? new Date(entry.lastDailyDate + 'T00:00:00Z') : null;
+      const cur = new Date(d + 'T00:00:00Z');
+      const diffDays = prev ? Math.round((cur - prev) / 86400000) : 99;
+      entry.dailyStreak = diffDays === 1 ? (entry.dailyStreak || 0) + 1 : 1;
+      entry.lastDailyDate = d;
+      if (updates.dailySolved) entry.dailySolved += 1;
+    }
+  }
+  store.leaderboard[key] = entry;
+  saveStore();
+}
+
+// ─── Room Engine (In-Memory + SSE) ────────────────────────────────────────────
+const FRIENDLY_CODES = [
+  'SNOW', 'PINE', 'BELL', 'COZY', 'GIFT', 'STAR', 'YULE', 'MINT',
+  'GLOW', 'TREE', 'WARM', 'FIRE', 'NOEL', 'SLED', 'GOLD', 'WISH'
+];
+
+const rooms = new Map(); // code -> room object
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  for (const c of FRIENDLY_CODES) {
+    if (!rooms.has(c)) return c;
+  }
+  for (let i = 0; i < 100; i++) {
+    let code = '';
+    for (let j = 0; j < 4; j++) code += chars[Math.floor(Math.random() * chars.length)];
+    if (!rooms.has(code)) return code;
+  }
+  return crypto.randomBytes(2).toString('hex').toUpperCase();
+}
+
+function getAllElfleTargets() {
+  const set = new Set(ELFLE_WORDS);
+  for (const w of store.familyWords) {
+    const clean = String(w || '').trim().toUpperCase();
+    if (/^[A-Z]{5}$/.test(clean)) set.add(clean);
+  }
+  return Array.from(set);
+}
+
+function pickRandomElfleWord(usedWords = []) {
+  const pool = getAllElfleTargets().filter(w => !usedWords.includes(w));
+  // Prefer custom family words 25% of the time if available & unused
+  const unusedCustom = store.familyWords
+    .map(w => String(w || '').trim().toUpperCase())
+    .filter(w => /^[A-Z]{5}$/.test(w) && !usedWords.includes(w));
+  if (unusedCustom.length > 0 && Math.random() < 0.35) {
+    return unusedCustom[Math.floor(Math.random() * unusedCustom.length)];
+  }
+  if (pool.length === 0) return ELFLE_WORDS[Math.floor(Math.random() * ELFLE_WORDS.length)];
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function sanitizeRoomForPlayer(room, playerId) {
+  const base = {
+    code: room.code,
+    hostId: room.hostId,
+    phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal'
+    settings: room.settings,
+    players: room.players.map(p => ({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      emoji: p.emoji,
+      connected: p.clients.size > 0,
+      score: p.score || 0
+    })),
+    createdAt: room.createdAt
+  };
+
+  if (room.elfle && (room.phase === 'elfle_playing' || room.phase === 'elfle_round_end' || room.phase === 'elfle_gameover')) {
+    const revealWord = room.phase !== 'elfle_playing';
+    base.elfle = {
+      round: room.elfle.round,
+      totalRounds: room.elfle.totalRounds,
+      roundStartedAt: room.elfle.roundStartedAt,
+      roundEndsAt: room.elfle.roundEndsAt,
+      targetWord: revealWord ? room.elfle.targetWord : null,
+      usedWordsCount: room.elfle.usedWords.length,
+      playerStates: room.players.map(p => {
+        const ps = room.elfle.states[p.id] || { guesses: [], statuses: [], solved: false, failed: false, solveTimeMs: null, roundPoints: 0, snowballUsed: false, frozenUntil: 0 };
+        const isMe = p.id === playerId;
+        return {
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          emoji: p.emoji,
+          guessCount: ps.guesses.length,
+          statuses: ps.statuses, // Colors only! Never leak letters to opponents
+          guesses: (isMe || revealWord) ? ps.guesses : null,
+          solved: ps.solved,
+          failed: ps.failed,
+          solveTimeMs: ps.solveTimeMs,
+          roundPoints: ps.roundPoints,
+          snowballAvailable: isMe && room.settings.snowballs && !ps.snowballUsed && ps.guesses.length >= 2 && !ps.solved && !ps.failed && room.phase === 'elfle_playing',
+          snowballUsed: ps.snowballUsed,
+          frozenUntil: ps.frozenUntil || 0
+        };
+      })
+    };
+  }
+
+  if (room.draw && (room.phase === 'draw_playing' || room.phase === 'draw_reveal')) {
+    const n = room.players.length;
+    const step = room.draw.step;
+    const totalSteps = room.draw.totalSteps;
+    const stepType = step === 0 ? 'prompt' : (step % 2 === 1 ? 'draw' : 'caption');
+
+    if (room.phase === 'draw_playing') {
+      const myIdx = room.players.findIndex(p => p.id === playerId);
+      const chainOwnerIdx = myIdx >= 0 ? (myIdx - step + n * 10) % n : 0;
+      const chain = room.draw.chains[chainOwnerIdx];
+      const prevEntry = (chain && step > 0) ? chain.entries[step - 1] : null;
+      const myEntry = (chain && chain.entries[step]) ? chain.entries[step] : null;
+      const submittedIds = room.players
+        .filter((p, idx) => {
+          const cIdx = (idx - step + n * 10) % n;
+          return !!(room.draw.chains[cIdx] && room.draw.chains[cIdx].entries[step]);
+        })
+        .map(p => p.id);
+
+      base.draw = {
+        step,
+        totalSteps,
+        stepType,
+        stepStartedAt: room.draw.stepStartedAt,
+        stepEndsAt: room.draw.stepEndsAt,
+        hasSubmitted: !!myEntry,
+        submittedIds,
+        prevEntry: prevEntry ? { type: prevEntry.type, content: prevEntry.content, authorName: null } : null,
+        starterPrompts: [...store.familyPrompts, ...TELESTRATIONS_PROMPTS].slice(0, 40)
+      };
+    } else {
+      // Reveal phase: send chains & current reveal cursor + votes
+      base.draw = {
+        step,
+        totalSteps,
+        revealChainIdx: room.draw.revealChainIdx,
+        revealStepIdx: room.draw.revealStepIdx,
+        revealComplete: room.draw.revealComplete,
+        votes: room.draw.votes || {},
+        chains: room.draw.chains.map((c, idx) => ({
+          id: idx,
+          ownerId: c.ownerId,
+          ownerName: c.ownerName,
+          ownerColor: c.ownerColor,
+          savedToGallery: !!c.savedToGallery,
+          entries: c.entries.map(e => ({
+            type: e.type,
+            content: e.content,
+            authorId: e.authorId,
+            authorName: e.authorName,
+            authorColor: e.authorColor
+          }))
+        }))
+      };
+    }
+  }
+
+  return base;
+}
+
+function broadcastRoom(room) {
+  room.updatedAt = Date.now();
+  for (const player of room.players) {
+    const payload = `event: state\ndata: ${JSON.stringify(sanitizeRoomForPlayer(room, player.id))}\n\n`;
+    for (const res of player.clients) {
+      try { res.write(payload); } catch { /* ignore broken pipe */ }
+    }
+  }
+}
+
+function broadcastEvent(room, eventName, data) {
+  const payload = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const player of room.players) {
+    for (const res of player.clients) {
+      try { res.write(payload); } catch { /* ignore */ }
+    }
+  }
+}
+
+// Keep SSE connections alive & clean up idle rooms (>6 hours)
+setInterval(() => {
+  const now = Date.now();
+  for (const [code, room] of rooms.entries()) {
+    for (const p of room.players) {
+      for (const res of p.clients) {
+        try { res.write(': ping\n\n'); } catch { p.clients.delete(res); }
+      }
+    }
+    if (now - room.updatedAt > 6 * 3600 * 1000) {
+      rooms.delete(code);
+    }
+  }
+}, 25000);
+
+// ─── Elf-le Round Logic ───────────────────────────────────────────────────────
+function startElfleMatch(room) {
+  room.players.forEach(p => { p.score = 0; });
+  room.elfle = {
+    round: 1,
+    totalRounds: Math.min(Math.max(Number(room.settings.elfleRounds) || 3, 1), 7),
+    usedWords: [],
+    targetWord: '',
+    roundStartedAt: 0,
+    roundEndsAt: null,
+    states: {}
+  };
+  startElfleRound(room);
+}
+
+function startElfleRound(room) {
+  const target = pickRandomElfleWord(room.elfle.usedWords);
+  room.elfle.usedWords.push(target);
+  room.elfle.targetWord = target;
+  room.elfle.roundStartedAt = Date.now();
+  room.elfle.roundEndsAt = null;
+  room.elfle.states = {};
+  for (const p of room.players) {
+    room.elfle.states[p.id] = {
+      guesses: [],
+      statuses: [],
+      solved: false,
+      failed: false,
+      solveTimeMs: null,
+      roundPoints: 0,
+      snowballUsed: false,
+      frozenUntil: 0
+    };
+  }
+  room.phase = 'elfle_playing';
+  broadcastRoom(room);
+}
+
+function checkElfleRoundComplete(room) {
+  const allDone = room.players.every(p => {
+    const s = room.elfle.states[p.id];
+    return s && (s.solved || s.failed);
+  });
+  if (allDone && room.phase === 'elfle_playing') {
+    room.phase = 'elfle_round_end';
+    // Record player round points to total score already done when solving
+  }
+}
+
+// ─── Tinsel-strations Logic ───────────────────────────────────────────────────
+function startTelestrations(room) {
+  const n = room.players.length;
+  // Keep chain length fun & brisk: for 2..8 players use n steps, capped at 8; ensure ends on a caption when possible
+  let totalSteps = Math.max(3, Math.min(n, 8));
+  if (n === 2) totalSteps = 4; // prompt -> draw -> caption -> draw -> wait; let's make 2p do 4 (prompt, draw, caption, draw) or 3 (prompt, draw, caption)
+  if (n === 2) totalSteps = 3;
+  // Ensure every player gets to see different entries cleanly
+  room.draw = {
+    step: 0,
+    totalSteps,
+    stepStartedAt: Date.now(),
+    stepEndsAt: null, // Prompt step has no harsh timer
+    revealChainIdx: 0,
+    revealStepIdx: 0,
+    revealComplete: false,
+    votes: {},
+    chains: room.players.map(p => ({
+      ownerId: p.id,
+      ownerName: p.name,
+      ownerColor: p.color,
+      savedToGallery: false,
+      entries: []
+    }))
+  };
+  room.phase = 'draw_playing';
+  broadcastRoom(room);
+}
+
+function advanceDrawStepIfReady(room, force = false) {
+  if (room.phase !== 'draw_playing' || !room.draw) return;
+  const n = room.players.length;
+  const step = room.draw.step;
+  const allSubmitted = room.players.every((p, idx) => {
+    const cIdx = (idx - step + n * 10) % n;
+    return !!(room.draw.chains[cIdx] && room.draw.chains[cIdx].entries[step]);
+  });
+  if (!allSubmitted && !force) return;
+
+  // Fill any missing entries if host forced advance
+  if (force) {
+    room.players.forEach((p, idx) => {
+      const cIdx = (idx - step + n * 10) % n;
+      if (!room.draw.chains[cIdx].entries[step]) {
+        const type = step === 0 ? 'prompt' : (step % 2 === 1 ? 'draw' : 'caption');
+        room.draw.chains[cIdx].entries[step] = {
+          type,
+          content: type === 'draw' ? '' : (type === 'prompt' ? TELESTRATIONS_PROMPTS[cIdx % TELESTRATIONS_PROMPTS.length] : '(ran out of time!)'),
+          authorId: p.id,
+          authorName: p.name,
+          authorColor: p.color
+        };
+      }
+    });
+  }
+
+  if (step + 1 >= room.draw.totalSteps) {
+    room.phase = 'draw_reveal';
+    room.draw.revealChainIdx = 0;
+    room.draw.revealStepIdx = 0;
+    room.draw.revealComplete = false;
+    room.draw.stepEndsAt = null;
+    room.players.forEach(p => recordPlayerStat(p.name, { gamesPlayed: 1 }));
+  } else {
+    room.draw.step += 1;
+    room.draw.stepStartedAt = Date.now();
+    const nextIsDraw = room.draw.step % 2 === 1;
+    const drawSec = Number(room.settings.drawTimer) || 60;
+    room.draw.stepEndsAt = (nextIsDraw && drawSec > 0) ? (Date.now() + drawSec * 1000) : null;
+  }
+  broadcastRoom(room);
+}
+
+// ─── HTTP Helpers ─────────────────────────────────────────────────────────────
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json'
+};
+
+function sendJson(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+
+function readBody(req, maxBytes = 4 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    let bytes = 0;
+    req.on('data', chunk => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      raw += chunk.toString('utf8');
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch { reject(new Error('Invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function getLocalIpAddresses() {
+  const os = require('os');
+  const nets = os.networkInterfaces();
+  const ips = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal) ips.push(net.address);
+    }
+  }
+  return ips;
+}
+
+// ─── HTTP Server ──────────────────────────────────────────────────────────────
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    const pathname = url.pathname;
+
+    // ── Portal Data API ──
+    if (pathname === '/api/portal' && req.method === 'GET') {
+      const dateStr = url.searchParams.get('date') || new Date().toISOString().slice(0, 10);
+      const daily = getDailyWord(dateStr, store.familyWords);
+      const leaderboard = Object.values(store.leaderboard)
+        .sort((a, b) => (b.elfleWins * 100 + b.telestrationsAwards * 100 + b.dailySolved * 40 + (b.elflePoints || 0)) - (a.elfleWins * 100 + a.telestrationsAwards * 100 + a.dailySolved * 40 + (a.elflePoints || 0)));
+      return sendJson(res, 200, {
+        familyWords: store.familyWords,
+        familyPrompts: store.familyPrompts,
+        leaderboard,
+        gallery: store.gallery,
+        activeRoomsCount: rooms.size,
+        dailyMeta: { date: daily.date, dayNum: daily.dayNum, totalCompletions: (store.dailyCompletions[daily.date] || []).length },
+        dailySolvers: store.dailyCompletions[daily.date] || [],
+        lanUrls: getLocalIpAddresses().map(ip => `http://${ip}:${PORT}`)
+      });
+    }
+
+    if (pathname === '/api/daily' && req.method === 'GET') {
+      const dateStr = url.searchParams.get('date') || new Date().toISOString().slice(0, 10);
+      const daily = getDailyWord(dateStr, store.familyWords);
+      return sendJson(res, 200, {
+        ...daily,
+        solvers: store.dailyCompletions[daily.date] || []
+      });
+    }
+
+    if (pathname === '/api/daily/complete' && req.method === 'POST') {
+      const body = await readBody(req);
+      const name = String(body.name || 'Family Player').trim().slice(0, 20);
+      const dateStr = String(body.date || new Date().toISOString().slice(0, 10));
+      const guesses = Number(body.guesses) || 0;
+      const solved = !!body.solved;
+      store.dailyCompletions[dateStr] = store.dailyCompletions[dateStr] || [];
+      const existing = store.dailyCompletions[dateStr].find(e => e.name.toLowerCase() === name.toLowerCase());
+      if (!existing) {
+        store.dailyCompletions[dateStr].push({ name, solved, guesses, grid: String(body.grid || '').slice(0, 200), at: Date.now() });
+        recordPlayerStat(name, { dailyDate: dateStr, dailySolved: solved ? 1 : 0, gamesPlayed: 1 });
+      }
+      return sendJson(res, 200, { ok: true, solvers: store.dailyCompletions[dateStr] });
+    }
+
+    if (pathname === '/api/words' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (body.type === 'word') {
+        const clean = String(body.value || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
+        if (clean.length !== 5) return sendJson(res, 400, { error: 'Elf-le words must be exactly 5 letters (A–Z).' });
+        if (!store.familyWords.includes(clean)) {
+          store.familyWords.unshift(clean);
+          saveStore();
+        }
+      } else if (body.type === 'prompt') {
+        const clean = String(body.value || '').trim().slice(0, 90);
+        if (clean.length < 3) return sendJson(res, 400, { error: 'Prompt must be at least 3 characters.' });
+        if (!store.familyPrompts.includes(clean)) {
+          store.familyPrompts.unshift(clean);
+          saveStore();
+        }
+      } else {
+        return sendJson(res, 400, { error: 'Unknown type' });
+      }
+      return sendJson(res, 200, { familyWords: store.familyWords, familyPrompts: store.familyPrompts });
+    }
+
+    if (pathname === '/api/words' && req.method === 'DELETE') {
+      const body = await readBody(req);
+      if (body.type === 'word') {
+        store.familyWords = store.familyWords.filter(w => w !== body.value);
+      } else if (body.type === 'prompt') {
+        store.familyPrompts = store.familyPrompts.filter(p => p !== body.value);
+      }
+      saveStore();
+      return sendJson(res, 200, { familyWords: store.familyWords, familyPrompts: store.familyPrompts });
+    }
+
+    if (pathname === '/api/gallery' && req.method === 'POST') {
+      const body = await readBody(req);
+      const id = crypto.randomBytes(6).toString('hex');
+      const item = {
+        id,
+        title: String(body.title || 'Holiday Masterpiece').slice(0, 90),
+        ownerName: String(body.ownerName || 'Family').slice(0, 20),
+        entries: Array.isArray(body.entries) ? body.entries.slice(0, 10) : [],
+        savedAt: Date.now()
+      };
+      store.gallery.unshift(item);
+      if (store.gallery.length > 18) store.gallery = store.gallery.slice(0, 18);
+      saveStore();
+      return sendJson(res, 200, { ok: true, item });
+    }
+
+    if (pathname.startsWith('/api/gallery/') && req.method === 'DELETE') {
+      const id = pathname.split('/').pop();
+      store.gallery = store.gallery.filter(g => g.id !== id);
+      saveStore();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // ── Multiplayer Room API ──
+    if (pathname === '/api/rooms' && req.method === 'POST') {
+      const body = await readBody(req);
+      const name = String(body.name || 'Host').trim().slice(0, 20) || 'Host';
+      const color = String(body.color || '#1E4D3B').slice(0, 16);
+      const emoji = String(body.emoji || '🎄').slice(0, 4);
+      const game = body.game === 'telestrations' ? 'telestrations' : 'elfle';
+      const code = generateRoomCode();
+      const playerId = crypto.randomBytes(8).toString('hex');
+
+      const room = {
+        code,
+        hostId: playerId,
+        phase: 'lobby',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: {
+          game,
+          elfleRounds: 3,
+          snowballs: true,
+          drawTimer: 60
+        },
+        players: [{ id: playerId, name, color, emoji, score: 0, clients: new Set() }],
+        elfle: null,
+        draw: null
+      };
+      rooms.set(code, room);
+      return sendJson(res, 201, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
+    }
+
+    const roomMatch = pathname.match(/^\/api\/rooms\/([A-Za-z0-9]{4})(?:\/(.+))?$/);
+    if (roomMatch) {
+      const code = roomMatch[1].toUpperCase();
+      const action = roomMatch[2] || '';
+      const room = rooms.get(code);
+
+      if (!room) return sendJson(res, 404, { error: `Room "${code}" not found. Double-check the 4-letter code!` });
+
+      // SSE Stream
+      if (action === 'stream' && req.method === 'GET') {
+        const playerId = url.searchParams.get('playerId');
+        const player = room.players.find(p => p.id === playerId);
+        if (!player) return sendJson(res, 404, { error: 'Player not in room' });
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'Connection': 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        });
+        player.clients.add(res);
+        res.write(`event: state\ndata: ${JSON.stringify(sanitizeRoomForPlayer(room, playerId))}\n\n`);
+        broadcastRoom(room);
+
+        req.on('close', () => {
+          player.clients.delete(res);
+          broadcastRoom(room);
+        });
+        return;
+      }
+
+      if (action === '' && req.method === 'GET') {
+        const playerId = url.searchParams.get('playerId') || '';
+        return sendJson(res, 200, { state: sanitizeRoomForPlayer(room, playerId) });
+      }
+
+      const body = req.method === 'POST' ? await readBody(req) : {};
+
+      if (action === 'join' && req.method === 'POST') {
+        const name = String(body.name || 'Guest').trim().slice(0, 20) || 'Guest';
+        const existingById = body.playerId ? room.players.find(p => p.id === body.playerId) : null;
+        if (existingById) {
+          existingById.name = name;
+          if (body.color) existingById.color = String(body.color).slice(0, 16);
+          if (body.emoji) existingById.emoji = String(body.emoji).slice(0, 4);
+          broadcastRoom(room);
+          return sendJson(res, 200, { code, playerId: existingById.id, state: sanitizeRoomForPlayer(room, existingById.id) });
+        }
+        if (room.players.length >= 16) return sendJson(res, 400, { error: 'Room is full (16 max).' });
+        if (room.phase !== 'lobby') {
+          return sendJson(res, 400, { error: 'A game is already in progress in this room. Join between rounds!' });
+        }
+        const playerId = crypto.randomBytes(8).toString('hex');
+        room.players.push({
+          id: playerId,
+          name,
+          color: String(body.color || '#B83B3A').slice(0, 16),
+          emoji: String(body.emoji || '🎁').slice(0, 4),
+          score: 0,
+          clients: new Set()
+        });
+        broadcastRoom(room);
+        return sendJson(res, 200, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
+      }
+
+      const player = room.players.find(p => p.id === body.playerId);
+      if (!player) return sendJson(res, 403, { error: 'Not a member of this room.' });
+      const isHost = room.hostId === player.id;
+
+      if (action === 'settings' && req.method === 'POST') {
+        if (!isHost) return sendJson(res, 403, { error: 'Only host can change settings.' });
+        if (body.game === 'elfle' || body.game === 'telestrations') room.settings.game = body.game;
+        if (body.elfleRounds !== undefined) room.settings.elfleRounds = Math.min(Math.max(Number(body.elfleRounds) || 3, 1), 7);
+        if (body.snowballs !== undefined) room.settings.snowballs = !!body.snowballs;
+        if (body.drawTimer !== undefined) room.settings.drawTimer = Math.max(0, Math.min(Number(body.drawTimer) || 0, 180));
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'start' && req.method === 'POST') {
+        if (!isHost) return sendJson(res, 403, { error: 'Only host can start the game.' });
+        if (room.settings.game === 'telestrations') {
+          if (room.players.length < 2) return sendJson(res, 400, { error: 'Need at least 2 players for live Tinsel-strations (or try Pass-the-Phone mode!).' });
+          startTelestrations(room);
+        } else {
+          startElfleMatch(room);
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'back-to-lobby' && req.method === 'POST') {
+        if (!isHost) return sendJson(res, 403, { error: 'Only host can return to lobby.' });
+        room.phase = 'lobby';
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // ── Elf-le Actions ──
+      if (action === 'elfle/guess' && req.method === 'POST') {
+        if (room.phase !== 'elfle_playing' || !room.elfle) return sendJson(res, 400, { error: 'Round not active.' });
+        const ps = room.elfle.states[player.id];
+        if (!ps || ps.solved || ps.failed) return sendJson(res, 400, { error: 'You already finished this round.' });
+        const guess = String(body.guess || '').trim().toUpperCase();
+        if (!/^[A-Z]{5}$/.test(guess)) return sendJson(res, 400, { error: 'Enter exactly 5 letters.' });
+
+        const evaluation = evaluateGuess(guess, room.elfle.targetWord);
+        ps.guesses.push(guess);
+        ps.statuses.push(evaluation);
+
+        if (evaluation.every(s => s === 'correct')) {
+          ps.solved = true;
+          ps.solveTimeMs = Date.now() - room.elfle.roundStartedAt;
+          const finishRank = room.players.filter(p => room.elfle.states[p.id]?.solved).length;
+          const speedBonus = Math.max(0, 120 - Math.floor(ps.solveTimeMs / 1000));
+          const guessPoints = (7 - ps.guesses.length) * 100;
+          const rankBonus = finishRank === 1 ? 100 : finishRank === 2 ? 50 : finishRank === 3 ? 25 : 0;
+          ps.roundPoints = guessPoints + speedBonus + rankBonus;
+          player.score = (player.score || 0) + ps.roundPoints;
+          broadcastEvent(room, 'toast', { text: `${player.emoji} ${player.name} solved it in ${ps.guesses.length}! (+${ps.roundPoints})`, tone: 'success' });
+        } else if (ps.guesses.length >= 6) {
+          ps.failed = true;
+          broadcastEvent(room, 'toast', { text: `${player.emoji} ${player.name} ran out of guesses.`, tone: 'muted' });
+        }
+
+        checkElfleRoundComplete(room);
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true, evaluation, solved: ps.solved, failed: ps.failed });
+      }
+
+      if (action === 'elfle/snowball' && req.method === 'POST') {
+        if (room.phase !== 'elfle_playing' || !room.settings.snowballs || !room.elfle) return sendJson(res, 400, { error: 'Snowballs unavailable.' });
+        const ps = room.elfle.states[player.id];
+        if (!ps || ps.snowballUsed || ps.guesses.length < 2 || ps.solved || ps.failed) {
+          return sendJson(res, 400, { error: 'Make at least 2 guesses first (1 snowball per round).' });
+        }
+        const targetPlayer = room.players.find(p => p.id === body.targetId && p.id !== player.id);
+        if (!targetPlayer) return sendJson(res, 400, { error: 'Pick another player to frost!' });
+        const tps = room.elfle.states[targetPlayer.id];
+        if (!tps || tps.solved || tps.failed) return sendJson(res, 400, { error: 'That player already finished.' });
+        ps.snowballUsed = true;
+        tps.frozenUntil = Date.now() + 6000;
+        broadcastEvent(room, 'snowball', { fromName: player.name, toId: targetPlayer.id, toName: targetPlayer.name });
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'elfle/next' && req.method === 'POST') {
+        if (!isHost || !room.elfle) return sendJson(res, 403, { error: 'Only host can advance.' });
+        if (room.phase === 'elfle_playing') {
+          // Host forces end of round
+          room.phase = 'elfle_round_end';
+          broadcastRoom(room);
+          return sendJson(res, 200, { ok: true });
+        }
+        if (room.elfle.round >= room.elfle.totalRounds) {
+          room.phase = 'elfle_gameover';
+          // Record stats & winner trophy
+          const sorted = [...room.players].sort((a, b) => (b.score || 0) - (a.score || 0));
+          const topScore = sorted[0]?.score || 0;
+          sorted.forEach(p => {
+            recordPlayerStat(p.name, {
+              gamesPlayed: 1,
+              elflePoints: p.score || 0,
+              elfleWins: (topScore > 0 && p.score === topScore) ? 1 : 0
+            });
+          });
+          broadcastRoom(room);
+        } else {
+          room.elfle.round += 1;
+          startElfleRound(room);
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // ── Tinsel-strations Actions ──
+      if (action === 'draw/submit' && req.method === 'POST') {
+        if (room.phase !== 'draw_playing' || !room.draw) return sendJson(res, 400, { error: 'Not currently in a drawing step.' });
+        const n = room.players.length;
+        const myIdx = room.players.findIndex(p => p.id === player.id);
+        const step = room.draw.step;
+        const chainIdx = (myIdx - step + n * 10) % n;
+        const type = step === 0 ? 'prompt' : (step % 2 === 1 ? 'draw' : 'caption');
+        const content = String(body.content || '').slice(0, type === 'draw' ? 1800000 : 120);
+
+        room.draw.chains[chainIdx].entries[step] = {
+          type,
+          content: content || (type === 'draw' ? '' : '(blank)'),
+          authorId: player.id,
+          authorName: player.name,
+          authorColor: player.color
+        };
+
+        advanceDrawStepIfReady(room, false);
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'draw/force-next' && req.method === 'POST') {
+        if (!isHost) return sendJson(res, 403, { error: 'Only host can skip ahead.' });
+        advanceDrawStepIfReady(room, true);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'draw/reveal' && req.method === 'POST') {
+        if (!isHost || room.phase !== 'draw_reveal' || !room.draw) return sendJson(res, 403, { error: 'Only host controls the reveal.' });
+        if (body.jumpChain !== undefined) {
+          room.draw.revealChainIdx = Math.max(0, Math.min(Number(body.jumpChain), room.draw.chains.length - 1));
+          room.draw.revealStepIdx = 0;
+        } else {
+          const curChain = room.draw.chains[room.draw.revealChainIdx];
+          if (room.draw.revealStepIdx + 1 < curChain.entries.length) {
+            room.draw.revealStepIdx += 1;
+          } else if (room.draw.revealChainIdx + 1 < room.draw.chains.length) {
+            room.draw.revealChainIdx += 1;
+            room.draw.revealStepIdx = 0;
+          } else {
+            room.draw.revealComplete = true;
+          }
+        }
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'draw/react' && req.method === 'POST') {
+        const emoji = String(body.emoji || '😂').slice(0, 4);
+        broadcastEvent(room, 'reaction', { emoji, fromName: player.name });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'draw/vote' && req.method === 'POST') {
+        if (room.phase !== 'draw_reveal' || !room.draw) return sendJson(res, 400, { error: 'Not in reveal phase.' });
+        const chainIdx = Number(body.chainIdx);
+        if (isNaN(chainIdx) || !room.draw.chains[chainIdx]) return sendJson(res, 400, { error: 'Invalid chain.' });
+        const prevVote = room.draw.votes[player.id];
+        room.draw.votes[player.id] = chainIdx;
+        if (prevVote === undefined) {
+          const owner = room.draw.chains[chainIdx].ownerName;
+          recordPlayerStat(owner, { telestrationsAwards: 1 });
+        }
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (action === 'draw/save-chain' && req.method === 'POST') {
+        if (!room.draw) return sendJson(res, 400, { error: 'No chains.' });
+        const chainIdx = Number(body.chainIdx);
+        const chain = room.draw.chains[chainIdx];
+        if (!chain || chain.savedToGallery) return sendJson(res, 200, { ok: true, already: true });
+        chain.savedToGallery = true;
+        store.gallery.unshift({
+          id: crypto.randomBytes(6).toString('hex'),
+          title: chain.entries[0]?.content || 'Holiday Masterpiece',
+          ownerName: chain.ownerName,
+          entries: chain.entries,
+          savedAt: Date.now()
+        });
+        if (store.gallery.length > 18) store.gallery = store.gallery.slice(0, 18);
+        saveStore();
+        broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      return sendJson(res, 404, { error: 'Unknown room endpoint.' });
+    }
+
+    // ── Static Files ──
+    let safePath = pathname === '/' ? '/index.html' : decodeURIComponent(pathname);
+    safePath = path.normalize(safePath).replace(/^(\.\.[/\\])+/, '');
+    let filePath = path.join(PUBLIC_DIR, safePath);
+    if (!filePath.startsWith(PUBLIC_DIR)) return sendJson(res, 403, { error: 'Forbidden' });
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      filePath = path.join(PUBLIC_DIR, 'index.html');
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.html' || ext === '.js' ? 'no-cache' : 'public, max-age=86400'
+    });
+    fs.createReadStream(filePath).pipe(res);
+  } catch (err) {
+    console.error('Server error:', err);
+    sendJson(res, 500, { error: err.message || 'Internal Server Error' });
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  const ips = getLocalIpAddresses();
+  console.log(`\n🎄 Hearth & Word Family Portal running!`);
+  console.log(`   Local:   http://localhost:${PORT}`);
+  ips.forEach(ip => console.log(`   Wi-Fi:   http://${ip}:${PORT}  (share with family!)`));
+  console.log('');
+});
