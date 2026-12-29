@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Hearth &amp; Word — Family Holiday Game Portal</title>
   <meta name="description" content="Installable holiday family game night portal featuring Elf-le (daily & live competitive Wordle race) and Tinsel-strations (drawing + word telephone)." />
   <meta name="theme-color" content="#1E4D3B" />
@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=2" />
 </head>
 <body>
   <canvas id="confetti-canvas" aria-hidden="true"></canvas>
@@ -271,11 +271,11 @@
     <!-- ═══════════════ VIEW: ELF-LE (Daily, Practice, Live Race) ═══════════════ -->
     <section id="view-elfle" class="view">
       <div class="elfle-topbar">
-        <div>
+        <div class="elfle-heading">
           <h2 id="elfle-title">Elf-le</h2>
           <p id="elfle-subtitle" class="muted">Guess the 5-letter holiday word in 6 tries.</p>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <div class="elfle-actions">
           <button id="elfle-host-end-btn" class="btn btn-outline btn-sm" type="button" style="display:none;">End Round</button>
           <button id="elfle-exit-btn" class="btn btn-ghost btn-sm" type="button">← Exit</button>
         </div>
@@ -285,7 +285,9 @@
         <div class="elfle-board-wrap">
           <div id="elfle-status-banner" class="card" style="display:none; width:100%; max-width:460px; text-align:center; padding:18px;"></div>
 
-          <div id="elfle-board" class="wordle-board" aria-label="Elf-le guess grid"></div>
+          <div class="board-fit">
+            <div id="elfle-board" class="wordle-board" aria-label="Elf-le guess grid"></div>
+          </div>
 
           <div id="elfle-keyboard" class="keyboard" aria-label="On-screen keyboard">
             <div id="elfle-frost-overlay" class="frost-overlay" style="display:none;">

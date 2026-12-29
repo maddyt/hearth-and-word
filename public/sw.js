@@ -38,6 +38,6 @@ self.addEventListener('fetch', event => {
         caches.open(CACHE_NAME).then(cache => cache.put(req, clone));
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(async () => (await caches.match(req)) || caches.match(req, { ignoreSearch: true }))
   );
 });
