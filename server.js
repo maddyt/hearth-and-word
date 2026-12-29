@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { ELFLE_WORDS, TELESTRATIONS_PROMPTS, getDailyWord, evaluateGuess, drawPlan, drawChainIndex, drawStepType, drawPrevIndex } = require('./public/js/words.js');
 const DICTIONARY = require('./public/js/dictionary.js');
+const ENOJES = require('./public/js/enojes-rules.js');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -72,6 +73,7 @@ function recordPlayerStat(name, updates) {
   if (updates.elfleWins) entry.elfleWins += updates.elfleWins;
   if (updates.elflePoints) entry.elflePoints += updates.elflePoints;
   if (updates.telestrationsAwards) entry.telestrationsAwards += updates.telestrationsAwards;
+  if (updates.enojesWins) entry.enojesWins = (entry.enojesWins || 0) + updates.enojesWins;
   if (updates.gamesPlayed) entry.gamesPlayed += updates.gamesPlayed;
   if (updates.dailyDate) {
     const d = updates.dailyDate;
@@ -94,6 +96,7 @@ const FRIENDLY_CODES = [
   'GLOW', 'TREE', 'WARM', 'FIRE', 'NOEL', 'SLED', 'GOLD', 'WISH'
 ];
 
+const GAMES = ['elfle', 'telestrations', 'enojes'];
 const rooms = new Map(); // code -> room object
 
 function generateRoomCode() {
@@ -136,7 +139,7 @@ function sanitizeRoomForPlayer(room, playerId) {
     code: room.code,
     rev: room.rev || 0,
     hostId: room.hostId,
-    phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal'
+    phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal' | 'enojes_playing' | 'enojes_over'
     settings: room.settings,
     players: room.players.map(p => ({
       id: p.id,
@@ -240,6 +243,17 @@ function sanitizeRoomForPlayer(room, playerId) {
         }))
       });
     }
+  }
+
+  if (room.enojes && room.phase.startsWith('enojes_')) {
+    const en = room.enojes;
+    base.enojes = {
+      gameId: en.gameId,
+      game: en.game,
+      mySeat: en.game.seats.findIndex(s => s.id === playerId),
+      autoSeats: en.game.seats.map((_, i) => enojesAuto(room, i)),
+      skipInMs: Math.max(0, en.turnAt + SKIP_AFTER_MS - Date.now())
+    };
   }
 
   return base;
@@ -417,11 +431,88 @@ function advanceDraw(room, force = false) {
   return moved;
 }
 
+// ─── No Te Enojes Logic ───────────────────────────────────────────────────────
+const ENOJES_PACE = Number(process.env.ENOJES_PACE) || 1; // tests speed the computer up
+
+/** Returns false when there aren't enough players, counting computer ones. */
+function startEnojes(room) {
+  const present = room.players.filter(p => !isAway(p, 10000));
+  // Six seats: whoever sat out before goes first
+  const people = [...present].sort((a, b) => (a.enojesGames || 0) - (b.enojesGames || 0)).slice(0, ENOJES.MAX_SEATS);
+  const computers = ENOJES.COMPUTERS.slice(0, Math.min(room.settings.enojesBots, ENOJES.MAX_SEATS - people.length));
+  if (people.length + computers.length < 2) return false;
+  people.forEach(p => { p.enojesGames = (p.enojesGames || 0) + 1; });
+  const seats = [
+    ...room.players.filter(p => people.includes(p)).map(({ id, name, emoji }) => ({ id, name, emoji, bot: false })),
+    ...computers
+  ];
+  clearTimeout(room.enojes?.timer);
+  room.enojes = {
+    gameId: crypto.randomBytes(6).toString('hex'),
+    game: ENOJES.newGame(seats, {
+      exit: room.settings.enojesExit,
+      pieces: room.settings.enojesPieces,
+      first: crypto.randomInt(seats.length)
+    }),
+    turnAt: Date.now(),
+    cover: -1, // seat whose current turn the others asked the computer to play
+    timer: null
+  };
+  room.phase = 'enojes_playing';
+  scheduleEnojes(room);
+  broadcastRoom(room);
+  return true;
+}
+
+/** Computer seats, people who left and phones that dropped off are all played by the computer. */
+function enojesAuto(room, seatIdx) {
+  const seat = room.enojes.game.seats[seatIdx];
+  return seat.bot || room.enojes.cover === seatIdx || isAway(room.players.find(p => p.id === seat.id));
+}
+
+/** Queues whatever happens next by itself. Safe to call at any time. */
+function scheduleEnojes(room) {
+  const en = room.enojes;
+  if (room.phase !== 'enojes_playing' || en.timer) return;
+  // Everyone's phone is off: hold the game until someone is back
+  if (!room.players.some(p => p.clients.size > 0)) return;
+  const { game } = en;
+  const step = ENOJES.autoStep(game, enojesAuto(room, game.turn));
+  if (!step) return;
+  const { turnSeq } = game;
+  en.timer = setTimeout(() => {
+    en.timer = null;
+    if (rooms.get(room.code) !== room || room.enojes !== en || room.phase !== 'enojes_playing') return;
+    if (game.turnSeq === turnSeq) playEnojes(room, step);
+    else scheduleEnojes(room);
+  }, step.delay * ENOJES_PACE);
+}
+
+function playEnojes(room, step) {
+  const en = room.enojes;
+  const { game } = en;
+  const { turn } = game;
+  if (!ENOJES.runStep(game, step, crypto.randomInt(1, 7))) return false;
+  clearTimeout(en.timer);
+  en.timer = null;
+  en.turnAt = Date.now();
+  if (game.turn !== turn) en.cover = -1;
+  if (game.stage === 'over') {
+    room.phase = 'enojes_over';
+    game.seats.forEach((s, i) => {
+      if (!s.bot) recordPlayerStat(s.name, { gamesPlayed: 1, enojesWins: i === game.winner ? 1 : 0 });
+    });
+  }
+  scheduleEnojes(room);
+  broadcastRoom(room);
+  return true;
+}
+
 /** Hands the host's buttons to someone who is here; the room's owner gets them back on return. */
 function ensureHost(room) {
   const present = room.players.find(p => p.clients.size > 0);
   const host = room.players.find(p => p.id === room.hostId);
-  if (host && (room.settings.game !== 'telestrations' || !isAway(host))) return false;
+  if (host && (room.settings.game === 'elfle' || !isAway(host))) return false;
   const next = present || (host ? null : room.players[0]);
   if (!next || next.id === room.hostId) return false;
   room.hostId = next.id;
@@ -441,6 +532,7 @@ function leaveRoom(room, player) {
   if (room.players.length === 0) { rooms.delete(room.code); return; }
   ensureHost(room);
   if (room.phase === 'draw_playing') advanceDraw(room);
+  scheduleEnojes(room);
   broadcastRoom(room);
 }
 
@@ -448,6 +540,7 @@ setInterval(() => {
   for (const room of rooms.values()) {
     const hostChanged = ensureHost(room);
     const moved = room.phase === 'draw_playing' && advanceDraw(room);
+    scheduleEnojes(room); // picks up seats whose phone has now been gone too long
     if (hostChanged || moved) broadcastRoom(room);
   }
 }, 2000);
@@ -515,7 +608,7 @@ const server = http.createServer(async (req, res) => {
       const dateStr = url.searchParams.get('date') || new Date().toISOString().slice(0, 10);
       const daily = getDailyWord(dateStr, store.familyWords);
       const leaderboard = Object.values(store.leaderboard)
-        .sort((a, b) => (b.elfleWins * 100 + b.telestrationsAwards * 100 + b.dailySolved * 40 + (b.elflePoints || 0)) - (a.elfleWins * 100 + a.telestrationsAwards * 100 + a.dailySolved * 40 + (a.elflePoints || 0)));
+        .sort((a, b) => (b.elfleWins * 100 + b.telestrationsAwards * 100 + (b.enojesWins || 0) * 100 + b.dailySolved * 40 + (b.elflePoints || 0)) - (a.elfleWins * 100 + a.telestrationsAwards * 100 + (a.enojesWins || 0) * 100 + a.dailySolved * 40 + (a.elflePoints || 0)));
       return sendJson(res, 200, {
         familyWords: store.familyWords,
         familyPrompts: store.familyPrompts,
@@ -619,7 +712,7 @@ const server = http.createServer(async (req, res) => {
       const name = String(body.name || 'Host').trim().slice(0, 20) || 'Host';
       const color = String(body.color || '#1E4D3B').slice(0, 16);
       const emoji = String(body.emoji || '🎄').slice(0, 4);
-      const game = body.game === 'telestrations' ? 'telestrations' : 'elfle';
+      const game = GAMES.includes(body.game) ? body.game : 'elfle';
       const code = generateRoomCode();
       const playerId = crypto.randomBytes(8).toString('hex');
 
@@ -635,11 +728,15 @@ const server = http.createServer(async (req, res) => {
           game,
           elfleRounds: 3,
           snowballs: true,
-          drawTimer: 60
+          drawTimer: 60,
+          enojesPieces: 2,
+          enojesExit: 6,
+          enojesBots: 0
         },
         players: [{ id: playerId, name, color, emoji, score: 0, clients: new Set(), disconnectedAt: Date.now() }],
         elfle: null,
-        draw: null
+        draw: null,
+        enojes: null
       };
       rooms.set(code, room);
       return sendJson(res, 201, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
@@ -668,6 +765,7 @@ const server = http.createServer(async (req, res) => {
         player.clients.add(res);
         if (room.ownerId === playerId) room.hostId = playerId;
         res.write(`event: state\ndata: ${JSON.stringify(sanitizeRoomForPlayer(room, playerId))}\n\n`);
+        scheduleEnojes(room);
         broadcastRoom(room);
 
         req.on('close', () => {
@@ -708,7 +806,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { code, playerId: existingById.id, state: sanitizeRoomForPlayer(room, existingById.id) });
         }
         if (room.players.length >= 16) return sendJson(res, 400, { error: 'Room is full (16 max).' });
-        // Latecomers can watch a drawing game and play the next one
+        // Latecomers can watch a drawing or board game and play the next one
         if (room.phase.startsWith('elfle_')) {
           return sendJson(res, 400, { error: 'A game is already in progress in this room. Join between rounds!' });
         }
@@ -722,6 +820,10 @@ const server = http.createServer(async (req, res) => {
           clients: new Set(),
           disconnectedAt: Date.now()
         });
+        // Left a running No Te Enojes game and came back: take the old seat over from the computer
+        const oldSeat = room.phase === 'enojes_playing' && room.enojes.game.seats.find(s =>
+          !s.bot && s.name === name && !room.players.some(p => p.id === s.id));
+        if (oldSeat) oldSeat.id = playerId;
         broadcastRoom(room);
         return sendJson(res, 200, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
       }
@@ -737,10 +839,13 @@ const server = http.createServer(async (req, res) => {
 
       if (action === 'settings' && req.method === 'POST') {
         if (!isHost) return sendJson(res, 403, { error: 'Only host can change settings.' });
-        if (body.game === 'elfle' || body.game === 'telestrations') room.settings.game = body.game;
+        if (GAMES.includes(body.game)) room.settings.game = body.game;
         if (body.elfleRounds !== undefined) room.settings.elfleRounds = Math.min(Math.max(Number(body.elfleRounds) || 3, 1), 7);
         if (body.snowballs !== undefined) room.settings.snowballs = !!body.snowballs;
         if (body.drawTimer !== undefined) room.settings.drawTimer = Math.max(0, Math.min(Number(body.drawTimer) || 0, 180));
+        if (body.enojesPieces !== undefined) room.settings.enojesPieces = Number(body.enojesPieces) === 4 ? 4 : 2;
+        if (body.enojesExit !== undefined) room.settings.enojesExit = Number(body.enojesExit) === 5 ? 5 : 6;
+        if (body.enojesBots !== undefined) room.settings.enojesBots = Math.max(0, Math.min(Math.floor(Number(body.enojesBots)) || 0, ENOJES.MAX_SEATS - 1));
         broadcastRoom(room);
         return sendJson(res, 200, { ok: true });
       }
@@ -749,6 +854,9 @@ const server = http.createServer(async (req, res) => {
         if (!isHost) return sendJson(res, 403, { error: 'Only host can start the game.' });
         if (room.settings.game === 'telestrations') {
           if (!startTelestrations(room)) return sendJson(res, 400, { error: 'You need one more player. Send the invite, or try it solo from the home page!' });
+        } else if (room.settings.game === 'enojes') {
+          if (room.phase === 'enojes_playing') return sendJson(res, 200, { ok: true }); // double tap
+          if (!startEnojes(room)) return sendJson(res, 400, { error: 'You need one more player. Send the invite, or add a computer player!' });
         } else {
           startElfleMatch(room);
         }
@@ -934,6 +1042,28 @@ const server = http.createServer(async (req, res) => {
         if (store.gallery.length > 18) store.gallery = store.gallery.slice(0, 18);
         saveStore();
         broadcastRoom(room);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      // ── No Te Enojes Actions ──
+      if (action === 'enojes/play' && req.method === 'POST') {
+        const game = room.enojes?.game;
+        // turnSeq drops double taps and taps the computer beat to it
+        if (room.phase === 'enojes_playing' && body.turnSeq === game.turnSeq) {
+          if (game.seats[game.turn].id !== player.id) return sendJson(res, 403, { error: 'It’s not your turn yet.' });
+          playEnojes(room, game.stage === 'roll' ? { type: 'roll' } : { type: 'move', token: Number(body.token) });
+        }
+        return sendJson(res, 200, { ok: true, state: sanitizeRoomForPlayer(room, player.id) });
+      }
+
+      if (action === 'enojes/skip' && req.method === 'POST') {
+        const en = room.enojes;
+        if (room.phase === 'enojes_playing' && body.turnSeq === en.game.turnSeq) {
+          if (Date.now() - en.turnAt < SKIP_AFTER_MS) return sendJson(res, 403, { error: 'Give them a minute first!' });
+          en.cover = en.game.turn;
+          scheduleEnojes(room);
+          broadcastRoom(room);
+        }
         return sendJson(res, 200, { ok: true });
       }
 

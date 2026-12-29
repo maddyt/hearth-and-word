@@ -5,6 +5,9 @@
   const EMOJIS = ['🎄', '🧣', '🦌', '☕', '🎁', '⛄', '✨', '🍪', '🔔', '🦉', '🍷', '🎿'];
   const COLORS = ['#1E4D3B', '#B83B3A', '#C68B2C', '#3B6E9C', '#7D4F38', '#4F6D5A', '#9C4A68', '#52606D'];
 
+  // Typical game length for 2 to 6 players, from simulated games at 4 seconds a roll
+  const ENOJES_MINUTES = { 2: [5, 7, 10, 15, 20], 4: [10, 20, 35, 55, 85] };
+
   let profile = loadProfile();
   let portalData = { familyWords: [], familyPrompts: [], leaderboard: [], gallery: [], dailyMeta: null, dailySolvers: [] };
   let activeRoomCode = null;
@@ -224,6 +227,7 @@
             <span>🔥 ${e.dailyStreak || 0} streak</span>
             <span>🟩 ${e.elfleWins || 0} race wins</span>
             <span>🎨 ${e.telestrationsAwards || 0} awards</span>
+            <span>🎲 ${e.enojesWins || 0} board wins</span>
           </div>
         </div>
         <strong style="font-family:var(--font-mono); font-size:0.9rem; color:var(--pine);">${(e.dailySolved || 0)} daily</strong>
@@ -413,6 +417,7 @@
       try { localStorage.removeItem('hw_last_seat'); } catch {}
     }
     window.HW_DRAW.reset();
+    window.HW_ENOJES.reset();
     activeRoomCode = null;
     activePlayerId = null;
     activeRoomState = null;
@@ -438,6 +443,9 @@
     } else if (rs.phase.startsWith('draw_')) {
       showView('draw');
       window.HW_DRAW.syncMultiplayer(rs, activePlayerId);
+    } else if (rs.phase.startsWith('enojes_')) {
+      showView('enojes');
+      window.HW_ENOJES.syncMultiplayer(rs, activePlayerId);
     }
   }
 
@@ -457,23 +465,30 @@
       </div>
     `).join('');
 
-    const isElfle = rs.settings.game !== 'telestrations';
-    document.getElementById('set-game-elfle').classList.toggle('active', isElfle);
-    document.getElementById('set-game-draw').classList.toggle('active', !isElfle);
-    document.getElementById('settings-elfle').style.display = isElfle ? '' : 'none';
-    document.getElementById('settings-draw').style.display = isElfle ? 'none' : '';
+    const { game } = rs.settings;
+    for (const [id, name] of [['elfle', 'elfle'], ['draw', 'telestrations'], ['enojes', 'enojes']]) {
+      document.getElementById(`set-game-${id}`).classList.toggle('active', game === name);
+      document.getElementById(`settings-${id}`).style.display = game === name ? '' : 'none';
+    }
     document.getElementById('set-elfle-rounds').value = String(rs.settings.elfleRounds || 3);
     document.getElementById('set-elfle-snowballs').checked = !!rs.settings.snowballs;
     document.getElementById('set-draw-timer').value = String(rs.settings.drawTimer ?? 60);
+    document.getElementById('set-enojes-pieces').value = String(rs.settings.enojesPieces);
+    document.getElementById('set-enojes-exit').value = String(rs.settings.enojesExit);
+    document.getElementById('set-enojes-bots').value = String(rs.settings.enojesBots);
 
-    ['set-game-elfle', 'set-game-draw', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer'].forEach(id => {
+    ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
+      'set-enojes-pieces', 'set-enojes-exit', 'set-enojes-bots'].forEach(id => {
       document.getElementById(id).disabled = !isHost;
     });
     document.getElementById('lobby-start-btn').style.display = isHost ? '' : 'none';
     document.getElementById('lobby-nonhost-msg').style.display = isHost ? 'none' : '';
     document.getElementById('lobby-host-note').textContent = isHost ? 'You’re the host — pick the game and press Start!' : 'The host is picking tonight’s game.';
     const startBtn = document.getElementById('lobby-start-btn');
-    const needsFriend = !isElfle && rs.players.filter(p => p.connected).length < 2;
+    const seated = rs.players.filter(p => p.connected).length + (game === 'enojes' ? rs.settings.enojesBots : 0);
+    const atTable = Math.min(Math.max(seated, 2), 6);
+    document.getElementById('enojes-length').textContent = `About ${ENOJES_MINUTES[rs.settings.enojesPieces][atTable - 2]} minutes with ${atTable} players.`;
+    const needsFriend = game !== 'elfle' && seated < 2;
     startBtn.disabled = needsFriend;
     startBtn.textContent = needsFriend ? 'Waiting for 1 more player…' : 'Start Game';
   }
@@ -543,6 +558,15 @@
       }
     });
 
+    window.HW_ENOJES.init({
+      api, toast, confetti: burstConfetti,
+      onState: handleRoomState,
+      onExit: () => {
+        if (activeRoomState && activeRoomState.phase.startsWith('enojes_')) leaveRoom();
+        else { showView('home'); refreshPortal(); }
+      }
+    });
+
     // Header actions
     document.getElementById('brand-home-btn').addEventListener('click', () => { showView('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); refreshPortal(); });
     document.getElementById('header-room-chip').addEventListener('click', () => { if (activeRoomState) handleRoomState(activeRoomState); });
@@ -573,17 +597,40 @@
       showView('draw');
       window.HW_DRAW.startSolo(profile.name, portalData.familyPrompts);
     });
+    document.getElementById('card-host-enojes-btn').addEventListener('click', () => createRoom('enojes'));
+    document.getElementById('card-solo-enojes-btn').addEventListener('click', () => {
+      showView('enojes');
+      window.HW_ENOJES.startSolo(profile);
+    });
     document.getElementById('share-portal-btn').addEventListener('click', () => copyShareLink(null));
 
     // Couch modal
-    document.getElementById('card-couch-draw-btn').addEventListener('click', () => {
+    let couchGame = 'draw';
+    const openCouch = game => {
+      couchGame = game;
+      const isDraw = game === 'draw';
+      document.getElementById('couch-sub').textContent = isDraw
+        ? 'Play Tinsel-strations on one device around the couch. Add everyone’s name (2–12 players), then pass the phone when it asks.'
+        : 'Play No Te Enojes with the phone in the middle of the table. Add everyone’s name (2–6 players).';
+      document.getElementById('couch-names-input').placeholder = isDraw ? 'Alex, Maya, Jordan, Sam, Riley, Mom, Dad, Aunt Sue' : 'Alex, Maya, Mom, Dad';
+      document.getElementById('couch-draw-options').style.display = isDraw ? '' : 'none';
+      document.getElementById('couch-enojes-options').style.display = isDraw ? 'none' : '';
       document.getElementById('modal-couch').classList.add('open');
-    });
+    };
+    document.getElementById('card-couch-draw-btn').addEventListener('click', () => openCouch('draw'));
+    document.getElementById('card-couch-enojes-btn').addEventListener('click', () => openCouch('enojes'));
     document.getElementById('couch-cancel-btn').addEventListener('click', () => document.getElementById('modal-couch').classList.remove('open'));
     document.getElementById('couch-start-btn').addEventListener('click', () => {
       const raw = document.getElementById('couch-names-input').value;
       const names = raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean).slice(0, 12);
       if (names.length < 2) { toast('Add at least 2 player names!', 'error'); return; }
+      if (couchGame === 'enojes') {
+        if (names.length > 6) { toast('Six players at most for this one!', 'error'); return; }
+        document.getElementById('modal-couch').classList.remove('open');
+        showView('enojes');
+        window.HW_ENOJES.startCouch(names, Number(document.getElementById('couch-pieces-select').value));
+        return;
+      }
       const timer = Number(document.getElementById('couch-timer-select').value);
       document.getElementById('modal-couch').classList.remove('open');
       showView('draw');
@@ -598,6 +645,10 @@
     document.getElementById('lobby-leave-btn').addEventListener('click', leaveRoom);
     document.getElementById('set-game-elfle').addEventListener('click', () => updateRoomSetting({ game: 'elfle' }));
     document.getElementById('set-game-draw').addEventListener('click', () => updateRoomSetting({ game: 'telestrations' }));
+    document.getElementById('set-game-enojes').addEventListener('click', () => updateRoomSetting({ game: 'enojes' }));
+    document.getElementById('set-enojes-pieces').addEventListener('change', e => updateRoomSetting({ enojesPieces: Number(e.target.value) }));
+    document.getElementById('set-enojes-exit').addEventListener('change', e => updateRoomSetting({ enojesExit: Number(e.target.value) }));
+    document.getElementById('set-enojes-bots').addEventListener('change', e => updateRoomSetting({ enojesBots: Number(e.target.value) }));
     document.getElementById('set-elfle-rounds').addEventListener('change', e => updateRoomSetting({ elfleRounds: Number(e.target.value) }));
     document.getElementById('set-elfle-snowballs').addEventListener('change', e => updateRoomSetting({ snowballs: e.target.checked }));
     document.getElementById('set-draw-timer').addEventListener('change', e => updateRoomSetting({ drawTimer: Number(e.target.value) }));
