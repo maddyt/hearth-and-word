@@ -27,6 +27,7 @@
     frostUntil: 0,
     frostTapsLeft: 0,
     frostTimer: null,
+    meltedUntil: 0,
     lastRoundKey: null,
     animatingRow: -1
   };
@@ -46,8 +47,13 @@
     getProfileFn = opts.getProfile;
     refreshPortalFn = opts.refreshPortal;
 
-    document.getElementById('elfle-exit-btn').addEventListener('click', exitGame);
-    document.getElementById('elfle-host-end-btn').addEventListener('click', async () => {
+    document.getElementById('elfle-exit-btn').addEventListener('click', e => {
+      // Leaving a live round affects other players, so guard against stray taps
+      if (state.mode === 'multiplayer' && state.roomState?.phase === 'elfle_playing' && !confirmTap(e.currentTarget)) return;
+      exitGame();
+    });
+    document.getElementById('elfle-host-end-btn').addEventListener('click', async e => {
+      if (!confirmTap(e.currentTarget)) return;
       if (state.mode === 'multiplayer' && state.roomState) {
         await apiFn(`/api/rooms/${state.roomState.code}/elfle/next`, 'POST', { playerId: window.HW_APP.getPlayerId() });
       }
@@ -57,6 +63,7 @@
       if (state.frostUntil <= Date.now()) return;
       state.frostTapsLeft -= 1;
       if (state.frostTapsLeft <= 0) {
+        state.meltedUntil = state.frostUntil;
         state.frostUntil = 0;
         toastFn('Ice melted! Back in the race 🔥', 'success');
       }
@@ -64,6 +71,26 @@
     });
 
     window.addEventListener('keydown', handleKeyDown);
+  }
+
+  // First tap arms the button, second tap within 2.5s confirms
+  function confirmTap(btn) {
+    if (btn.dataset.armed) {
+      clearTimeout(Number(btn.dataset.armed));
+      disarm(btn);
+      return true;
+    }
+    btn.dataset.label = btn.textContent;
+    btn.textContent = 'Tap again';
+    btn.classList.add('armed');
+    btn.dataset.armed = String(setTimeout(() => disarm(btn), 2500));
+    return false;
+  }
+
+  function disarm(btn) {
+    btn.textContent = btn.dataset.label;
+    btn.classList.remove('armed');
+    delete btn.dataset.armed;
   }
 
   function isActive() {
@@ -75,6 +102,8 @@
     if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter') {
+      // Let Enter activate a focused button (Exit, Next Round…) as usual
+      if (e.target?.closest?.('button:not(.kb-key)')) return;
       e.preventDefault();
       pressKey('ENTER');
     } else if (e.key === 'Backspace') {
@@ -207,7 +236,7 @@
         state.animatingRow = state.guesses.length - 1;
         if (me.solved) confettiFn();
       }
-      if (me.frozenUntil && me.frozenUntil > Date.now() && me.frozenUntil > state.frostUntil) {
+      if (me.frozenUntil && me.frozenUntil > Date.now() && me.frozenUntil > state.frostUntil && me.frozenUntil > state.meltedUntil) {
         state.frostUntil = me.frozenUntil;
         state.frostTapsLeft = 5;
       }
@@ -356,32 +385,37 @@
 
   function renderBoard() {
     const board = document.getElementById('elfle-board');
-    board.innerHTML = '';
-    for (let r = 0; r < 6; r++) {
-      const rowEl = document.createElement('div');
-      rowEl.className = 'wordle-row';
-      rowEl.dataset.row = String(r);
-
-      const submittedWord = state.guesses[r];
-      const rowStatuses = state.statuses[r];
-
-      for (let c = 0; c < 5; c++) {
-        const tile = document.createElement('div');
-        tile.className = 'tile';
-        if (submittedWord) {
-          tile.textContent = submittedWord[c] || '';
-          if (rowStatuses && rowStatuses[c]) tile.classList.add(rowStatuses[c]);
-          if (r === state.animatingRow) {
-            tile.style.animationDelay = `${c * 75}ms`;
-            tile.classList.add('reveal');
-          }
-        } else if (r === state.guesses.length && c < state.current.length) {
-          tile.textContent = state.current[c];
-          tile.classList.add('filled');
-        }
-        rowEl.appendChild(tile);
+    if (!board.children.length) {
+      for (let r = 0; r < 6; r++) {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'wordle-row';
+        rowEl.dataset.row = String(r);
+        for (let c = 0; c < 5; c++) rowEl.appendChild(document.createElement('div'));
+        board.appendChild(rowEl);
       }
-      board.appendChild(rowEl);
+    }
+
+    // Update tiles in place so animations only play on tiles that changed
+    for (let r = 0; r < 6; r++) {
+      const word = state.guesses[r];
+      const typing = !word && r === state.guesses.length;
+      for (let c = 0; c < 5; c++) {
+        const tile = board.children[r].children[c];
+        const letter = (word ? word[c] : typing ? state.current[c] : '') || '';
+        const status = (word && state.statuses[r]?.[c]) || '';
+        const reveal = word && r === state.animatingRow;
+        let cls = 'tile';
+        if (word) cls += ` ${status}`;
+        else if (letter) cls += ' filled';
+        // Keep a finished flip in place rather than cancelling it mid-way
+        if (reveal || (word && tile.classList.contains('reveal') && tile.textContent === letter)) cls += ' reveal';
+        tile.style.animationDelay = cls.includes('reveal') ? `${c * 75}ms` : '';
+        if (tile.textContent !== letter) tile.textContent = letter;
+        if (tile.className !== cls) tile.className = cls;
+        const label = letter ? (status ? `${letter}, ${status}` : letter) : 'empty';
+        tile.setAttribute('role', 'img');
+        tile.setAttribute('aria-label', label);
+      }
     }
     state.animatingRow = -1;
   }
@@ -401,26 +435,32 @@
       });
     });
 
-    // Preserve frost overlay node
-    Array.from(kb.querySelectorAll('.kb-row')).forEach(el => el.remove());
-
-    KB_ROWS.forEach(row => {
-      const rowEl = document.createElement('div');
-      rowEl.className = 'kb-row';
-      row.forEach(key => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'kb-key';
-        if (key === 'ENTER' || key === 'BACK') btn.classList.add('wide');
-        if (letterStatus[key]) btn.classList.add(letterStatus[key]);
-        btn.textContent = key === 'BACK' ? '⌫' : key;
-        btn.setAttribute('aria-label', key);
-        btn.addEventListener('click', () => pressKey(key));
-        rowEl.appendChild(btn);
+    // Build once, then only recolour: replacing keys mid-tap would drop letters
+    // whenever another player's move arrives.
+    if (!kb.querySelector('.kb-row')) {
+      KB_ROWS.forEach((row, i) => {
+        const rowEl = document.createElement('div');
+        rowEl.className = `kb-row kb-row-${i + 1}`;
+        row.forEach(key => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'kb-key' + (key.length > 1 ? ' wide' : '');
+          btn.dataset.key = key;
+          btn.textContent = key === 'BACK' ? '⌫' : key;
+          btn.addEventListener('click', () => pressKey(key));
+          rowEl.appendChild(btn);
+        });
+        kb.insertBefore(rowEl, frostEl);
       });
-      kb.appendChild(rowEl);
+    }
+
+    kb.querySelectorAll('.kb-key').forEach(btn => {
+      const key = btn.dataset.key;
+      const status = letterStatus[key];
+      ['correct', 'present', 'absent'].forEach(s => btn.classList.toggle(s, s === status));
+      const name = key === 'BACK' ? 'Delete letter' : key === 'ENTER' ? 'Enter guess' : key;
+      btn.setAttribute('aria-label', status ? `${name}, ${status}` : name);
     });
-    if (frostEl) kb.appendChild(frostEl);
   }
 
   function renderFrost() {
@@ -445,6 +485,9 @@
     const banner = document.getElementById('elfle-status-banner');
     banner.style.display = 'none';
     banner.innerHTML = '';
+    // Once finished, the keyboard is dead weight: give its space to the result
+    document.getElementById('elfle-keyboard').classList.toggle('done', state.solved || state.failed
+      || (state.mode === 'multiplayer' && state.roomState?.phase !== 'elfle_playing'));
 
     if (state.mode === 'daily' && (state.solved || state.failed)) {
       banner.style.display = 'block';
@@ -452,14 +495,18 @@
         <h3>${state.solved ? `Solved in ${state.guesses.length}/6! 🎉` : `Word: ${state.targetWord}`}</h3>
         <p class="muted mt-1">Share your colored grid in the family group chat.</p>
         <div class="mt-2" style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
-          <button id="elfle-share-btn" class="btn btn-pine btn-sm" type="button">Copy Emoji Grid</button>
+          <button id="elfle-share-btn" class="btn btn-pine btn-sm" type="button">${canShare() ? 'Share Result' : 'Copy Emoji Grid'}</button>
           <button id="elfle-home-btn" class="btn btn-outline btn-sm" type="button">Back to Portal</button>
         </div>
       `;
       banner.querySelector('#elfle-share-btn').addEventListener('click', async () => {
         const text = `Hearth & Word · Daily Elf-le #${state.dailyDayNum} ${state.solved ? state.guesses.length : 'X'}/6\n${buildEmojiGrid()}`;
+        if (canShare()) {
+          try { await navigator.share({ text }); return; }
+          catch (err) { if (err.name === 'AbortError') return; }
+        }
         try { await navigator.clipboard.writeText(text); toastFn('Copied grid to clipboard!', 'success'); }
-        catch { toastFn('Ready to share!', 'success'); }
+        catch { toastFn('Could not copy on this browser. Try a screenshot instead!', 'error'); }
       });
       banner.querySelector('#elfle-home-btn').addEventListener('click', exitGame);
       return;
@@ -483,6 +530,15 @@
       const phase = state.roomState.phase;
       const isHost = state.roomState.hostId === window.HW_APP.getPlayerId();
       const ef = state.roomState.elfle;
+
+      if (phase === 'elfle_playing' && (state.solved || state.failed)) {
+        banner.style.display = 'block';
+        banner.innerHTML = `
+          <h3>${state.solved ? `Solved in ${state.guesses.length}/6! 🎉` : 'Out of guesses!'}</h3>
+          <p class="muted mt-1">Waiting for everyone else to finish…</p>
+        `;
+        return;
+      }
 
       if (phase === 'elfle_round_end' || phase === 'elfle_gameover') {
         banner.style.display = 'block';
@@ -512,8 +568,14 @@
     }
   }
 
+  // Native share sheet on phones; desktop keeps copy-to-clipboard
+  function canShare() {
+    return !!navigator.share && window.matchMedia('(pointer: coarse)').matches;
+  }
+
   function renderSidebar() {
     const sb = document.getElementById('elfle-sidebar');
+    const scrollLeft = sb.scrollLeft;
     sb.innerHTML = '';
 
     const list = state.mode === 'bots'
@@ -525,7 +587,7 @@
     const canSnowball = !!(myPs && myPs.snowballAvailable);
 
     const heading = document.createElement('div');
-    heading.className = 'muted';
+    heading.className = 'muted race-heading';
     heading.style.fontWeight = '700';
     heading.style.fontSize = '0.78rem';
     heading.style.textTransform = 'uppercase';
@@ -535,7 +597,7 @@
 
     list.forEach(p => {
       const card = document.createElement('div');
-      card.className = 'racer-card' + (p.solved ? ' solved' : '');
+      card.className = 'racer-card' + (p.solved ? ' solved' : '') + (p.id === myId ? ' me' : '');
 
       const miniRows = Array.from({ length: 6 }, (_, r) => {
         const st = p.statuses?.[r] || [];
@@ -565,11 +627,13 @@
 
       if (canSnowball && p.id !== myId && !p.solved && !p.failed) {
         const outer = document.createElement('div');
+        outer.className = 'racer-slot';
         outer.appendChild(card);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'snowball-btn';
-        btn.textContent = `❄️ Frost ${p.name}`;
+        btn.setAttribute('aria-label', `Frost ${p.name}`);
+        btn.innerHTML = `❄️ <span>Frost ${escapeHtml(p.name)}</span>`;
         btn.addEventListener('click', async () => {
           try {
             await apiFn(`/api/rooms/${state.roomState.code}/elfle/snowball`, 'POST', { playerId: myId, targetId: p.id });
@@ -581,6 +645,7 @@
         sb.appendChild(card);
       }
     });
+    sb.scrollLeft = scrollLeft;
   }
 
   function loadDailyProgress(dateStr) {

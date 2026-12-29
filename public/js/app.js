@@ -109,8 +109,10 @@
 
   // ── Views ──
   function showView(name) {
-    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     const el = document.getElementById(`view-${name}`);
+    // Live room updates re-show the current view; don't yank the player's scroll
+    if (el && el.classList.contains('active')) return;
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     if (el) el.classList.add('active');
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -480,7 +482,7 @@
     });
 
     // Header actions
-    document.getElementById('brand-home-btn').addEventListener('click', () => { showView('home'); refreshPortal(); });
+    document.getElementById('brand-home-btn').addEventListener('click', () => { showView('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); refreshPortal(); });
     document.getElementById('header-room-chip').addEventListener('click', () => { if (activeRoomState) handleRoomState(activeRoomState); });
     document.getElementById('profile-btn').addEventListener('click', () => openProfileModal());
 
