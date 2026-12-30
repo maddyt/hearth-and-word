@@ -641,6 +641,12 @@ img { max-width: 100%; display: block; }
 .code-banner span { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.1em; opacity: 0.8; display: block; }
 .code-banner strong { font-family: var(--font-mono); font-size: 2rem; letter-spacing: 0.2em; line-height: 1; }
 
+.lobby-music { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: -8px 0 18px; }
+.lobby-music .btn { flex-shrink: 0; }
+.lobby-music span { font-size: 0.86rem; min-width: 0; }
+.lobby-music-credit { flex-basis: 100%; font-size: 0.72rem; color: var(--ink-muted); }
+.lobby-music-credit a { color: inherit; }
+
 .lobby-grid {
   display: grid;
   grid-template-columns: 1.15fr 0.85fr;

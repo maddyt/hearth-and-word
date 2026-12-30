@@ -113,6 +113,7 @@
   // ── Views ──
   function showView(name) {
     const el = document.getElementById(`view-${name}`);
+    window.HW_MUSIC.setLobby(name === 'lobby');
     // Live room updates re-show the current view; don't yank the player's scroll
     if (el && el.classList.contains('active')) return;
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
@@ -437,6 +438,7 @@
     if (rs.phase === 'lobby') {
       renderLobby(rs);
       showView('lobby');
+      window.HW_MUSIC.setLobby(true, rs.hostId === activePlayerId);
     } else if (rs.phase.startsWith('elfle_')) {
       showView('elfle');
       window.HW_ELFLE.syncMultiplayer(rs, activePlayerId);
