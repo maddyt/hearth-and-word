@@ -1,11 +1,12 @@
 # Hearth & Word — Family Holiday Game Portal
 
-An installable (PWA) family game night portal built with **zero external npm dependencies**. Designed for 2–16 players (tailored for your 8-person adult crew!) across four holiday games:
+An installable (PWA) family game night portal built with **zero external npm dependencies**. Designed for 2–16 players (tailored for your 8-person adult crew!) across five holiday games:
 
 1. **Elf-le** — Daily holiday Wordle + live competitive multiplayer racing (with optional **Snowball Freeze** keyboard sabotage) + solo **Practice vs. Family Bots** mode.
 2. **Tinsel-strations** — Drawing + Word Telephone (*Pictionary* meets *Telestrations*). Play in **live rooms** on everyone’s phones, **share one phone** around the couch, or **try it solo** in a minute, complete with a dramatic step-by-step Reveal Theater, floating reactions, voting, and a persistent Family Gallery.
 3. **No Te Enojes** — The “don’t get mad” dice race (*Mensch ärgere dich nicht* / Ludo) for 2–6, plus watchers. Play in **live rooms**, **share one phone**, or **play the computer**, which also covers for anyone who drops out. Quick or classic length, and pieces come out on a 6 or a 5. Rules live in `public/js/enojes-rules.js`.
 4. **Santa-gories** — Same-letter categories for 2–16: one letter, six categories, and only answers nobody else wrote score. The table votes out anything it doesn’t believe. Play in **live rooms**, or **try it solo** against the clock. Categories and rules live in `public/js/cats-rules.js`.
+5. **Nog-gle** — Letter grid word race for 2–16: everyone gets the same 16 letters and two minutes to swipe out the most words. Afterwards, tap any word to see where it was. Play in **live rooms**, or **try it solo**. Rules live in `public/js/grid-rules.js`, boards are dealt in `grid-board.js`, and the word list is `words/words.txt`.
 
 ## Features
 - **One-Tap 4-Letter Room Codes** (e.g., `SNOW`, `PINE`, `BELL`) + shareable invite links (`/?room=SNOW`).

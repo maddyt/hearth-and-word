@@ -230,6 +230,7 @@
             <span>🎨 ${e.telestrationsAwards || 0} awards</span>
             <span>🎲 ${e.enojesWins || 0} board wins</span>
             <span>🎅 ${e.catsWins || 0} category wins</span>
+            <span>🥛 ${e.gridWins || 0} grid wins</span>
           </div>
         </div>
         <strong style="font-family:var(--font-mono); font-size:0.9rem; color:var(--pine);">${(e.dailySolved || 0)} daily</strong>
@@ -383,6 +384,9 @@
     sse.addEventListener('snowball', e => {
       window.HW_ELFLE.applySnowballNotice(JSON.parse(e.data), activePlayerId);
     });
+    sse.addEventListener('grid-count', e => {
+      window.HW_GRID.applyCount(JSON.parse(e.data));
+    });
     sse.addEventListener('reaction', e => {
       spawnReaction(JSON.parse(e.data).emoji);
     });
@@ -421,6 +425,7 @@
     window.HW_DRAW.reset();
     window.HW_ENOJES.reset();
     window.HW_CATS.reset();
+    window.HW_GRID.reset();
     activeRoomCode = null;
     activePlayerId = null;
     activeRoomState = null;
@@ -453,6 +458,9 @@
     } else if (rs.phase.startsWith('cats_')) {
       showView('cats');
       window.HW_CATS.syncMultiplayer(rs, activePlayerId);
+    } else if (rs.phase.startsWith('grid_')) {
+      showView('grid');
+      window.HW_GRID.syncMultiplayer(rs, activePlayerId);
     }
   }
 
@@ -473,7 +481,7 @@
     `).join('');
 
     const { game } = rs.settings;
-    for (const [id, name] of [['elfle', 'elfle'], ['draw', 'telestrations'], ['enojes', 'enojes'], ['cats', 'cats']]) {
+    for (const [id, name] of [['elfle', 'elfle'], ['draw', 'telestrations'], ['enojes', 'enojes'], ['cats', 'cats'], ['grid', 'grid']]) {
       document.getElementById(`set-game-${id}`).classList.toggle('active', game === name);
       document.getElementById(`settings-${id}`).style.display = game === name ? '' : 'none';
     }
@@ -486,8 +494,11 @@
 
     document.getElementById('set-cats-rounds').value = String(rs.settings.catsRounds);
     document.getElementById('set-cats-timer').value = String(rs.settings.catsTimer);
+    document.getElementById('set-grid-rounds').value = String(rs.settings.gridRounds);
+    document.getElementById('set-grid-timer').value = String(rs.settings.gridTimer);
+    document.getElementById('set-grid-shared').value = rs.settings.gridShared ? 'yes' : 'no';
 
-    ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-game-cats', 'set-cats-rounds', 'set-cats-timer', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
+    ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-game-cats', 'set-cats-rounds', 'set-cats-timer', 'set-game-grid', 'set-grid-rounds', 'set-grid-timer', 'set-grid-shared', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
       'set-enojes-pieces', 'set-enojes-exit', 'set-enojes-bots'].forEach(id => {
       document.getElementById(id).disabled = !isHost;
     });
@@ -586,6 +597,15 @@
       }
     });
 
+    window.HW_GRID.init({
+      api, toast, confetti: burstConfetti,
+      onState: handleRoomState,
+      onExit: () => {
+        if (activeRoomState && activeRoomState.phase.startsWith('grid_')) leaveRoom();
+        else { showView('home'); refreshPortal(); }
+      }
+    });
+
     // Header actions
     document.getElementById('brand-home-btn').addEventListener('click', () => { showView('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); refreshPortal(); });
     document.getElementById('header-room-chip').addEventListener('click', () => { if (activeRoomState) handleRoomState(activeRoomState); });
@@ -625,6 +645,11 @@
     document.getElementById('card-solo-cats-btn').addEventListener('click', () => {
       showView('cats');
       window.HW_CATS.startSolo();
+    });
+    document.getElementById('card-host-grid-btn').addEventListener('click', () => createRoom('grid'));
+    document.getElementById('card-solo-grid-btn').addEventListener('click', () => {
+      showView('grid');
+      window.HW_GRID.startSolo();
     });
     document.getElementById('share-portal-btn').addEventListener('click', () => copyShareLink(null));
 
@@ -673,6 +698,10 @@
     document.getElementById('set-game-cats').addEventListener('click', () => updateRoomSetting({ game: 'cats' }));
     document.getElementById('set-cats-rounds').addEventListener('change', e => updateRoomSetting({ catsRounds: Number(e.target.value) }));
     document.getElementById('set-cats-timer').addEventListener('change', e => updateRoomSetting({ catsTimer: Number(e.target.value) }));
+    document.getElementById('set-game-grid').addEventListener('click', () => updateRoomSetting({ game: 'grid' }));
+    document.getElementById('set-grid-rounds').addEventListener('change', e => updateRoomSetting({ gridRounds: Number(e.target.value) }));
+    document.getElementById('set-grid-timer').addEventListener('change', e => updateRoomSetting({ gridTimer: Number(e.target.value) }));
+    document.getElementById('set-grid-shared').addEventListener('change', e => updateRoomSetting({ gridShared: e.target.value === 'yes' }));
     document.getElementById('set-enojes-pieces').addEventListener('change', e => updateRoomSetting({ enojesPieces: Number(e.target.value) }));
     document.getElementById('set-enojes-exit').addEventListener('change', e => updateRoomSetting({ enojesExit: Number(e.target.value) }));
     document.getElementById('set-enojes-bots').addEventListener('change', e => updateRoomSetting({ enojesBots: Number(e.target.value) }));
