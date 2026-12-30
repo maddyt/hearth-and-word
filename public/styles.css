@@ -1036,7 +1036,8 @@ img { max-width: 100%; display: block; }
 .size-dot { border-radius: 50%; background: var(--ink); }
 
 .tool-actions { display: flex; gap: 6px; }
-.toolbar .swatch { width: 34px; height: 34px; }
+.toolbar .swatch { width: 34px; height: 34px; padding: 0; }
+.toolbar .swatch[aria-label="White"] { border-color: var(--border-strong); }
 .toolbar .swatch.eraser { width: auto; border-radius: var(--r-full); padding: 0 12px; color: var(--ink); font-size: 0.8rem; font-weight: 600; }
 .toolbar .swatch.active { transform: none; }
 .toolbar .size-btn { width: 40px; height: 40px; }
@@ -1462,7 +1463,9 @@ img { max-width: 100%; display: block; }
   .draw-stage .canvas-frame { width: min(100cqw, 133cqh); max-width: none; }
   .draw-stage .prompt-banner.long strong { font-size: 0.95rem; }
   .draw-stage .toolbar { padding: 8px 10px; gap: 8px; }
-  .draw-stage .swatches { width: 100%; justify-content: space-between; gap: 4px; }
+  .draw-stage .swatches { width: 100%; flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
+  /* Inks shrink together so the whole row fits any phone */
+  .draw-stage .swatch:not(.eraser) { flex: 0 1 34px; width: auto; min-width: 0; height: auto; aspect-ratio: 1; }
 }
 
 /* Small or sideways phones: give the height to the canvas */
@@ -1473,8 +1476,7 @@ img { max-width: 100%; display: block; }
   .draw-stage .prompt-banner strong { font-size: 1rem; }
   .draw-stage .prompt-banner.long strong { font-size: 0.84rem; }
   .draw-stage .toolbar { padding: 6px 8px; gap: 6px; }
-  .draw-stage .swatches { flex-wrap: nowrap; }
-  .draw-stage .swatch { width: 28px; height: 28px; }
+  .draw-stage .swatch:not(.eraser) { flex-basis: 28px; }
   .draw-stage .swatch.eraser { padding: 0 8px; font-size: 0.74rem; }
   .draw-stage .size-btn { width: 36px; height: 36px; }
   .draw-stage .toolbar .btn { min-height: 36px; padding: 4px 12px; }
