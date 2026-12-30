@@ -11,9 +11,10 @@
     ['#C68B2C', 'Gold'],
     ['#3B6E9C', 'Blue'],
     ['#7D4F38', 'Brown'],
-    ['#D97B4A', 'Orange']
+    ['#D97B4A', 'Orange'],
+    ['#FFFFFF', 'White']
   ];
-  const ERASER = '#FFFFFF';
+  const ERASER = '#FFFFFF'; // same as white ink: the paper is white
   const BRUSH_SIZES = [[4, 'Thin'], [9, 'Medium'], [18, 'Thick']];
   const REACTIONS = ['😂', '🎄', '🤯', '🎨', '❤️'];
   const CANVAS_W = 640;
