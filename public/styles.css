@@ -1671,3 +1671,74 @@ img { max-width: 100%; display: block; }
 body:has(#view-cats.active) .topbar { position: static; }
 body:has(#view-cats.active) { overflow-x: clip; } /* "hidden" would stop anything inside from sticking */
 @media (prefers-reduced-motion: reduce) { .cats-intro b, .cats-review.fresh .cats-answer { animation: none; } }
+
+/* ── Nog-gle ── */
+.grid-shell { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.grid-shell [hidden] { display: none; }
+.grid-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.grid-head .btn { min-height: 44px; }
+.grid-play { display: flex; flex-direction: column; align-items: center; gap: 8px; user-select: none; -webkit-user-select: none; }
+.grid-play > * { width: 100%; }
+
+.grid-crowd { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.grid-crowd::-webkit-scrollbar { display: none; }
+.grid-rival { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border: 1px solid var(--border); border-radius: var(--r-full); background: var(--surface); font-size: 0.8rem; font-weight: 600; }
+.grid-rival.me { order: -1; border-color: var(--pine); }
+.grid-rival i { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-style: normal; font-size: 0.74rem; }
+.grid-rival b { font-family: var(--font-mono); color: var(--pine); }
+
+.grid-word { min-height: 38px; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; letter-spacing: 0.04em; line-height: 1.1; text-align: center; }
+.grid-word.good { color: var(--pine); }
+.grid-word.again { color: #8A5E14; font-size: 1.15rem; letter-spacing: 0; }
+.grid-word.bad { color: var(--cranberry); font-size: 1.15rem; letter-spacing: 0; }
+
+/* The whole game fits on one screen, so the board gives way on short phones */
+.grid-stage { position: relative; width: min(100%, max(230px, calc(100dvh - 350px - env(safe-area-inset-top) - env(safe-area-inset-bottom)))); }
+.grid-board { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); aspect-ratio: 1; background: var(--pine); border-radius: var(--r-lg); overflow: hidden; container-type: inline-size; touch-action: none; }
+.grid-tile { padding: 5%; }
+.grid-tile span { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; border-radius: 18%; background: var(--surface); color: var(--ink); font-family: var(--font-display); font-weight: 700; font-size: 11.5cqw; line-height: 1; }
+.grid-play .grid-board { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.grid-tile.on span { background: #F3D79B; }
+.grid-tile.last span { background: #EBBF62; }
+.grid-board[data-tone="good"] .on span { background: #CFE6D8; }
+.grid-board[data-tone="bad"] .on span { background: #F3C9C7; }
+.grid-line { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.grid-line polyline { fill: none; stroke: var(--cranberry); stroke-opacity: 0.38; stroke-width: 0.13; stroke-linecap: round; stroke-linejoin: round; }
+
+.grid-intro { display: none; position: absolute; inset: 0; border-radius: var(--r-lg); background: var(--pine); color: #FAF6F0; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px; text-align: center; font-size: 1.1rem; }
+.grid-intro b { font-family: var(--font-display); font-size: 5.4rem; line-height: 1; }
+.grid-intro small { max-width: 230px; font-size: 0.92rem; opacity: 0.88; }
+.grid-play.intro .grid-intro { display: flex; }
+.grid-play.intro .grid-board { visibility: hidden; }
+.grid-play.over .grid-board { opacity: 0.55; }
+
+.grid-buttons { display: flex; gap: 8px; max-width: 420px; }
+.grid-buttons .btn { flex: 1; min-height: 46px; }
+.grid-found-head { display: flex; align-items: center; justify-content: space-between; min-height: 36px; font-size: 0.92rem; }
+.grid-mine { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+.grid-mine .word-chip { font-size: 0.82rem; padding: 3px 9px; }
+
+.grid-total { font-family: var(--font-display); font-size: 1.5rem; color: var(--pine); }
+.grid-words h4 { margin: 16px 0 8px; }
+.grid-peek { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; margin: -4px 0 0; padding: 8px 0; background: var(--surface); border-bottom: 1px solid var(--border); }
+.grid-peek .grid-board { flex: none; width: 132px; border-radius: 12px; touch-action: auto; }
+.grid-peek p { font-size: 0.9rem; line-height: 1.4; overflow-wrap: anywhere; min-width: 0; }
+.grid-peek strong { font-family: var(--font-display); font-size: 1.2rem; }
+.grid-results { display: flex; flex-wrap: wrap; gap: 7px; }
+.grid-result { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 11px; border: 1.5px solid var(--border); border-radius: var(--r-full); background: var(--surface); color: var(--ink); font-size: 0.88rem; font-weight: 600; }
+.grid-result i { font-style: normal; font-size: 0.8rem; }
+.grid-result.mine { border-color: var(--pine); background: var(--pine-soft); }
+.grid-result.zero { text-decoration: line-through; color: var(--ink-muted); }
+.grid-result.missed { border-style: dashed; }
+.grid-result.picked { border-color: var(--brass); background: var(--brass-soft); }
+
+/* While playing, the site header steps aside so the board gets the room */
+body:has(#view-grid.active) .topbar { position: static; }
+body:has(#view-grid.active) { overflow-x: clip; }
+body:has(#view-grid.active .grid-play) { overscroll-behavior: none; }
+/* Messages sit over the title, not over the word being made */
+body:has(#view-grid.active .grid-play) .toast-container { top: calc(6px + env(safe-area-inset-top)); }
+@media (max-width: 700px) {
+  body:has(#view-grid.active .grid-play) .topbar { display: none; }
+  body:has(#view-grid.active .grid-play) .container { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+}
