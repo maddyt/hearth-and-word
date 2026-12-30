@@ -1,10 +1,12 @@
-const CACHE_NAME = 'hearth-and-word-v3';
+const CACHE_NAME = 'hearth-and-word-v4';
 const ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
   '/js/words.js',
   '/js/dictionary.js',
+  '/js/tracks.js',
+  '/js/music.js',
   '/js/app.js',
   '/js/elfle.js',
   '/js/draw.js',
@@ -33,6 +35,8 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET' || req.url.includes('/api/')) return;
+  // Songs are big and arrive in pieces, which the cache can't store
+  if (req.url.includes('/music/')) return;
   event.respondWith(
     fetch(req)
       .then(res => {
