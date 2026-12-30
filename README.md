@@ -9,6 +9,7 @@ An installable (PWA) family game night portal built with **zero external npm dep
 ## Features
 - **One-Tap 4-Letter Room Codes** (e.g., `SNOW`, `PINE`, `BELL`) + shareable invite links (`/?room=SNOW`).
 - **Custom Family Word Pack** — Add inside-joke 5-letter words for Elf-le and hilarious prompts for Tinsel-strations.
+- **Waiting Room Carols** — Christmas songs play in the lobby until the game starts: automatically on the host’s phone, one tap for everyone else. Recordings by Kevin MacLeod ([incompetech.com](https://incompetech.com)), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the song list is `public/js/tracks.js`.
 - **Holiday Trophy Shelf** — Persistent leaderboard tracking Daily streaks, Elf-le race wins, and Tinsel-strations awards (`data/store.json`).
 - **Installable App (PWA)** — Open on iPhone Safari → *Share → Add to Home Screen*, or Android Chrome → *Install App*.
 
