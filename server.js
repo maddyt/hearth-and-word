@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { ELFLE_WORDS, TELESTRATIONS_PROMPTS, getDailyWord, evaluateGuess, drawPlan, drawChainIndex, drawStepType, drawPrevIndex } = require('./public/js/words.js');
 const DICTIONARY = require('./public/js/dictionary.js');
 const ENOJES = require('./public/js/enojes-rules.js');
+const CATS = require('./public/js/cats-rules.js');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -74,6 +75,7 @@ function recordPlayerStat(name, updates) {
   if (updates.elflePoints) entry.elflePoints += updates.elflePoints;
   if (updates.telestrationsAwards) entry.telestrationsAwards += updates.telestrationsAwards;
   if (updates.enojesWins) entry.enojesWins = (entry.enojesWins || 0) + updates.enojesWins;
+  if (updates.catsWins) entry.catsWins = (entry.catsWins || 0) + updates.catsWins;
   if (updates.gamesPlayed) entry.gamesPlayed += updates.gamesPlayed;
   if (updates.dailyDate) {
     const d = updates.dailyDate;
@@ -96,7 +98,7 @@ const FRIENDLY_CODES = [
   'GLOW', 'TREE', 'WARM', 'FIRE', 'NOEL', 'SLED', 'GOLD', 'WISH'
 ];
 
-const GAMES = ['elfle', 'telestrations', 'enojes'];
+const GAMES = ['elfle', 'telestrations', 'enojes', 'cats'];
 const rooms = new Map(); // code -> room object
 
 function generateRoomCode() {
@@ -139,7 +141,7 @@ function sanitizeRoomForPlayer(room, playerId) {
     code: room.code,
     rev: room.rev || 0,
     hostId: room.hostId,
-    phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal' | 'enojes_playing' | 'enojes_over'
+    phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal' | 'enojes_playing' | 'enojes_over' | 'cats_writing' | 'cats_review' | 'cats_scores' | 'cats_over'
     settings: room.settings,
     players: room.players.map(p => ({
       id: p.id,
@@ -255,6 +257,8 @@ function sanitizeRoomForPlayer(room, playerId) {
       skipInMs: Math.max(0, en.turnAt + SKIP_AFTER_MS - Date.now())
     };
   }
+
+  if (room.cats && room.phase.startsWith('cats_')) base.cats = catsView(room, playerId);
 
   return base;
 }
@@ -508,6 +512,128 @@ function playEnojes(room, step) {
   return true;
 }
 
+// ─── Santa-gories Logic ───────────────────────────────────────────────────────
+// A seat keeps a player's answers and score, so leaving and coming back loses nothing
+const catsSeat = ({ id, name, emoji, color }) => ({
+  id, name, emoji, color, score: 0, answers: CATS.cleanAnswers(), done: false, results: [], roundPoints: 0
+});
+
+/** Returns false when there aren't two people here to play. */
+function startCats(room) {
+  if (room.players.filter(p => !isAway(p, 10000)).length < 2) return false;
+  room.catsUsed = room.catsUsed || { letters: new Set(), categories: new Set() }; // no repeats from game to game
+  room.cats = {
+    gameId: crypto.randomBytes(6).toString('hex'),
+    round: 0,
+    totalRounds: room.settings.catsRounds,
+    seats: []
+  };
+  startCatsRound(room);
+  return true;
+}
+
+function startCatsRound(room) {
+  const ca = room.cats;
+  const seconds = room.settings.catsTimer;
+  // Anyone who turned up since the last round is dealt in
+  for (const p of room.players) {
+    if (!isAway(p, 10000) && !ca.seats.some(s => s.id === p.id)) ca.seats.push(catsSeat(p));
+  }
+  ca.seats.forEach(s => Object.assign(s, { answers: CATS.cleanAnswers(), done: false, results: [], roundPoints: 0 }));
+  Object.assign(ca, {
+    round: ca.round + 1,
+    letter: CATS.drawLetter(room.catsUsed.letters),
+    categories: CATS.drawCategories(room.catsUsed.categories),
+    startedAt: Date.now(),
+    endsAt: seconds > 0 ? Date.now() + CATS.INTRO_MS + seconds * 1000 : null,
+    reviewIdx: 0,
+    votes: {} // "category-seat" -> Set of player ids who say no
+  });
+  room.phase = 'cats_writing';
+  broadcastRoom(room);
+}
+
+/** Ends the writing once nobody is left to wait for. Returns true if it did. */
+function advanceCats(room, force = false) {
+  const ca = room.cats;
+  if (room.phase !== 'cats_writing') return false;
+  // Everyone's phone is off: hold the game until someone is back
+  if (!room.players.some(p => p.clients.size > 0)) return false;
+  const timeUp = ca.endsAt && Date.now() > ca.endsAt + TIMER_GRACE_MS;
+  const waiting = ca.seats.some(s => !s.done && !isAway(room.players.find(p => p.id === s.id)));
+  if (!force && !timeUp && waiting) return false;
+  room.phase = 'cats_review';
+  ca.reviewIdx = 0;
+  return true;
+}
+
+/** One category's answers with who scored, as the votes stand now. */
+function catsJudge(room, c) {
+  const ca = room.cats;
+  const verdicts = CATS.judge(ca.seats.map(s => s.answers[c]), ca.letter);
+  return ca.seats.map((s, i) => {
+    const others = room.players.filter(p => p.id !== s.id && !isAway(p));
+    const votes = others.filter(p => ca.votes[`${c}-${i}`]?.has(p.id)).map(p => p.id);
+    const needed = CATS.votesNeeded(others.length);
+    return { verdict: verdicts[i] === 'ok' && votes.length >= needed ? 'voted' : verdicts[i], votes, needed };
+  });
+}
+
+function scoreCatsRound(room) {
+  const ca = room.cats;
+  ca.categories.forEach((_, c) => catsJudge(room, c).forEach((r, i) => { ca.seats[i].results[c] = r.verdict; }));
+  for (const s of ca.seats) {
+    s.roundPoints = s.results.filter(r => r === 'ok').length;
+    s.score += s.roundPoints;
+  }
+  if (ca.round < ca.totalRounds) {
+    room.phase = 'cats_scores';
+    return;
+  }
+  room.phase = 'cats_over';
+  const top = Math.max(...ca.seats.map(s => s.score));
+  ca.seats.forEach(s => recordPlayerStat(s.name, { gamesPlayed: 1, catsWins: top > 0 && s.score === top ? 1 : 0 }));
+}
+
+function catsView(room, playerId) {
+  const ca = room.cats;
+  const now = Date.now();
+  const away = s => !room.players.some(p => p.id === s.id && p.clients.size > 0);
+  const view = {
+    gameId: ca.gameId,
+    round: ca.round,
+    totalRounds: ca.totalRounds,
+    letter: ca.letter,
+    categories: ca.categories,
+    mySeat: ca.seats.findIndex(s => s.id === playerId),
+    seats: ca.seats.map(s => ({ name: s.name, emoji: s.emoji, color: s.color, score: s.score, done: s.done, away: away(s) }))
+  };
+  if (room.phase === 'cats_writing') {
+    // Other people's answers stay on the server until the writing is over
+    Object.assign(view, {
+      introMs: Math.max(0, ca.startedAt + CATS.INTRO_MS - now),
+      remainingMs: ca.endsAt ? Math.max(0, ca.endsAt - now) : null,
+      skipInMs: Math.max(0, ca.startedAt + CATS.INTRO_MS + SKIP_AFTER_MS - now),
+      myAnswers: ca.seats[view.mySeat]?.answers || null
+    });
+  } else if (room.phase === 'cats_review') {
+    view.reviewIdx = ca.reviewIdx;
+    view.answers = catsJudge(room, ca.reviewIdx).map((r, i) => ({
+      text: ca.seats[i].answers[ca.reviewIdx],
+      verdict: r.verdict,
+      votes: r.votes.length,
+      needed: r.needed,
+      myVote: r.votes.includes(playerId)
+    }));
+  } else {
+    view.seats.forEach((s, i) => { s.roundPoints = ca.seats[i].roundPoints; });
+    view.myResults = ca.seats[view.mySeat]
+      ? ca.categories.map((_, c) => ({ text: ca.seats[view.mySeat].answers[c], verdict: ca.seats[view.mySeat].results[c] }))
+      : [];
+  }
+  return view;
+}
+
 /** Hands the host's buttons to someone who is here; the room's owner gets them back on return. */
 function ensureHost(room) {
   const present = room.players.find(p => p.clients.size > 0);
@@ -532,6 +658,7 @@ function leaveRoom(room, player) {
   if (room.players.length === 0) { rooms.delete(room.code); return; }
   ensureHost(room);
   if (room.phase === 'draw_playing') advanceDraw(room);
+  advanceCats(room);
   scheduleEnojes(room);
   broadcastRoom(room);
 }
@@ -539,7 +666,7 @@ function leaveRoom(room, player) {
 setInterval(() => {
   for (const room of rooms.values()) {
     const hostChanged = ensureHost(room);
-    const moved = room.phase === 'draw_playing' && advanceDraw(room);
+    const moved = (room.phase === 'draw_playing' && advanceDraw(room)) || advanceCats(room);
     scheduleEnojes(room); // picks up seats whose phone has now been gone too long
     if (hostChanged || moved) broadcastRoom(room);
   }
@@ -609,7 +736,7 @@ const server = http.createServer(async (req, res) => {
       const dateStr = url.searchParams.get('date') || new Date().toISOString().slice(0, 10);
       const daily = getDailyWord(dateStr, store.familyWords);
       const leaderboard = Object.values(store.leaderboard)
-        .sort((a, b) => (b.elfleWins * 100 + b.telestrationsAwards * 100 + (b.enojesWins || 0) * 100 + b.dailySolved * 40 + (b.elflePoints || 0)) - (a.elfleWins * 100 + a.telestrationsAwards * 100 + (a.enojesWins || 0) * 100 + a.dailySolved * 40 + (a.elflePoints || 0)));
+        .sort((a, b) => (b.elfleWins * 100 + b.telestrationsAwards * 100 + (b.enojesWins || 0) * 100 + (b.catsWins || 0) * 100 + b.dailySolved * 40 + (b.elflePoints || 0)) - (a.elfleWins * 100 + a.telestrationsAwards * 100 + (a.enojesWins || 0) * 100 + (a.catsWins || 0) * 100 + a.dailySolved * 40 + (a.elflePoints || 0)));
       return sendJson(res, 200, {
         familyWords: store.familyWords,
         familyPrompts: store.familyPrompts,
@@ -732,12 +859,15 @@ const server = http.createServer(async (req, res) => {
           drawTimer: 60,
           enojesPieces: 2,
           enojesExit: 6,
-          enojesBots: 0
+          enojesBots: 0,
+          catsRounds: 3,
+          catsTimer: 90
         },
         players: [{ id: playerId, name, color, emoji, score: 0, clients: new Set(), disconnectedAt: Date.now() }],
         elfle: null,
         draw: null,
-        enojes: null
+        enojes: null,
+        cats: null
       };
       rooms.set(code, room);
       return sendJson(res, 201, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
@@ -807,7 +937,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { code, playerId: existingById.id, state: sanitizeRoomForPlayer(room, existingById.id) });
         }
         if (room.players.length >= 16) return sendJson(res, 400, { error: 'Room is full (16 max).' });
-        // Latecomers can watch a drawing or board game and play the next one
+        // Latecomers can watch a drawing or board game and play the next one; Santa-gories deals them in
         if (room.phase.startsWith('elfle_')) {
           return sendJson(res, 400, { error: 'A game is already in progress in this room. Join between rounds!' });
         }
@@ -825,6 +955,12 @@ const server = http.createServer(async (req, res) => {
         const oldSeat = room.phase === 'enojes_playing' && room.enojes.game.seats.find(s =>
           !s.bot && s.name === name && !room.players.some(p => p.id === s.id));
         if (oldSeat) oldSeat.id = playerId;
+        if (room.phase.startsWith('cats_')) {
+          const { seats } = room.cats;
+          const mine = seats.find(s => s.name === name && !room.players.some(p => p.id === s.id));
+          if (mine) mine.id = playerId;
+          else if (room.phase === 'cats_writing') seats.push(catsSeat(room.players[room.players.length - 1]));
+        }
         broadcastRoom(room);
         return sendJson(res, 200, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
       }
@@ -847,6 +983,8 @@ const server = http.createServer(async (req, res) => {
         if (body.enojesPieces !== undefined) room.settings.enojesPieces = Number(body.enojesPieces) === 4 ? 4 : 2;
         if (body.enojesExit !== undefined) room.settings.enojesExit = Number(body.enojesExit) === 5 ? 5 : 6;
         if (body.enojesBots !== undefined) room.settings.enojesBots = Math.max(0, Math.min(Math.floor(Number(body.enojesBots)) || 0, ENOJES.MAX_SEATS - 1));
+        if (body.catsRounds !== undefined) room.settings.catsRounds = [1, 3, 5].includes(Number(body.catsRounds)) ? Number(body.catsRounds) : 3;
+        if (body.catsTimer !== undefined) room.settings.catsTimer = [0, 60, 90, 120].includes(Number(body.catsTimer)) ? Number(body.catsTimer) : 90;
         broadcastRoom(room);
         return sendJson(res, 200, { ok: true });
       }
@@ -858,6 +996,9 @@ const server = http.createServer(async (req, res) => {
         } else if (room.settings.game === 'enojes') {
           if (room.phase === 'enojes_playing') return sendJson(res, 200, { ok: true }); // double tap
           if (!startEnojes(room)) return sendJson(res, 400, { error: 'You need one more player. Send the invite, or add a computer player!' });
+        } else if (room.settings.game === 'cats') {
+          if (['cats_writing', 'cats_review', 'cats_scores'].includes(room.phase)) return sendJson(res, 200, { ok: true }); // double tap
+          if (!startCats(room)) return sendJson(res, 400, { error: 'You need one more player. Send the invite, or try it solo from the home page!' });
         } else {
           startElfleMatch(room);
         }
@@ -1066,6 +1207,64 @@ const server = http.createServer(async (req, res) => {
           broadcastRoom(room);
         }
         return sendJson(res, 200, { ok: true });
+      }
+
+      // ── Santa-gories Actions ──
+      if (action.startsWith('cats/') && req.method === 'POST') {
+        const ca = room.cats;
+        const reply = () => sendJson(res, 200, { ok: true, state: sanitizeRoomForPlayer(room, player.id) });
+        // Late or doubled taps from a screen the game has already left
+        if (!ca || !room.phase.startsWith('cats_') || body.gameId !== ca.gameId || body.round !== ca.round) return reply();
+
+        if (action === 'cats/answers') {
+          const seat = ca.seats.find(s => s.id === player.id);
+          if (room.phase !== 'cats_writing' || !seat) return reply();
+          const saving = body.done === undefined; // saved while typing; may arrive after "I'm done"
+          if (saving && seat.done) return reply();
+          seat.answers = CATS.cleanAnswers(body.answers);
+          if (!saving && !!body.done !== seat.done) {
+            seat.done = !!body.done;
+            advanceCats(room);
+            broadcastRoom(room);
+          }
+          return reply();
+        }
+
+        if (action === 'cats/finish') {
+          if (room.phase !== 'cats_writing') return reply();
+          if (!isHost && Date.now() - ca.startedAt < CATS.INTRO_MS + SKIP_AFTER_MS) return sendJson(res, 403, { error: 'Give them a minute first!' });
+          if (advanceCats(room, true)) broadcastRoom(room);
+          return reply();
+        }
+
+        if (action === 'cats/vote') {
+          const c = Number(body.category);
+          const seatIdx = Number(body.seat);
+          if (room.phase !== 'cats_review' || c !== ca.reviewIdx || !ca.seats[seatIdx]) return reply();
+          if (ca.seats[seatIdx].id === player.id) return sendJson(res, 400, { error: 'You can’t vote on your own answer.' });
+          const voteKey = `${c}-${seatIdx}`;
+          ca.votes[voteKey] = ca.votes[voteKey] || new Set();
+          if (body.no) ca.votes[voteKey].add(player.id);
+          else ca.votes[voteKey].delete(player.id);
+          broadcastRoom(room);
+          return reply();
+        }
+
+        if (action === 'cats/review') {
+          if (!isHost) return sendJson(res, 403, { error: 'Only the host moves on.' });
+          if (room.phase !== 'cats_review' || body.from !== ca.reviewIdx) return reply();
+          if (body.back) ca.reviewIdx = Math.max(0, ca.reviewIdx - 1);
+          else if (ca.reviewIdx + 1 < ca.categories.length) ca.reviewIdx += 1;
+          else scoreCatsRound(room);
+          broadcastRoom(room);
+          return reply();
+        }
+
+        if (action === 'cats/next-round') {
+          if (!isHost) return sendJson(res, 403, { error: 'Only the host starts the next round.' });
+          if (room.phase === 'cats_scores') startCatsRound(room);
+          return reply();
+        }
       }
 
       return sendJson(res, 404, { error: 'Unknown room endpoint.' });

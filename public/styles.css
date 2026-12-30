@@ -1616,3 +1616,58 @@ img { max-width: 100%; display: block; }
   .enojes-panel.over > * { flex: none; }
   .enojes-again { flex-direction: row; }
 }
+
+/* ── Santa-gories ── */
+.cats-shell { max-width: 580px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.cats-shell [hidden] { display: none; }
+.cats-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cats-head .btn { min-height: 44px; }
+.cats-write { display: flex; flex-direction: column; gap: 14px; }
+
+/* The letter and the clock stay in view while the list scrolls under them */
+.cats-bar { position: sticky; top: 0; z-index: 55; background: var(--bg); padding: 4px 0 10px; border-bottom: 1px solid var(--border); }
+.cats-letter-row { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 0.9rem; line-height: 1.35; color: var(--ink-muted); }
+.cats-letter { flex: none; width: 52px; height: 52px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--cranberry); color: #FFFDF9; font-family: var(--font-display); font-size: 1.9rem; line-height: 1; }
+
+.cats-intro { display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 46vh; color: var(--ink-muted); font-size: 1.1rem; }
+.cats-intro b { width: 170px; height: 170px; border-radius: 34px; display: flex; align-items: center; justify-content: center; background: var(--cranberry); color: #FFFDF9; font-family: var(--font-display); font-size: 6.4rem; line-height: 1; box-shadow: var(--shadow-md); animation: catsLetter 0.5s cubic-bezier(0.3, 1.5, 0.6, 1); }
+@keyframes catsLetter { from { transform: scale(0.3) rotate(-14deg); opacity: 0; } }
+.cats-write.intro .cats-intro { display: flex; }
+.cats-write.intro .cats-form, .cats-write.intro .cats-letter-row { display: none; }
+
+.cats-form { display: flex; flex-direction: column; gap: 14px; }
+.cats-field label { display: block; font-weight: 600; margin-bottom: 5px; }
+.cats-field .input { font-size: 16px; min-height: 46px; scroll-margin-top: 150px; } /* smaller text makes iPhones zoom the page in */
+.cats-field .input:read-only { background: var(--surface-alt); color: var(--ink-muted); }
+.cats-hint { display: block; margin-top: 4px; color: var(--cranberry); font-size: 0.8rem; font-weight: 600; }
+.cats-write.done #cats-waiting { order: 1; }
+.cats-write.done .cats-form { order: 2; }
+
+.cats-review { display: flex; flex-direction: column; gap: 14px; }
+.cats-answers { display: flex; flex-direction: column; gap: 8px; }
+.cats-review.fresh .cats-answer { animation: revealStep 0.35s ease backwards; }
+.cats-answer { display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--r-md); }
+.cats-answer.ok { border-color: var(--pine); }
+.cats-answer-text { flex: 1; min-width: 0; line-height: 1.3; }
+.cats-answer-text span { display: block; font-size: 0.8rem; color: var(--ink-muted); }
+.cats-answer-text strong { display: block; font-family: var(--font-display); font-size: 1.2rem; overflow-wrap: anywhere; }
+.cats-answer-text small { font-size: 0.8rem; font-weight: 600; color: var(--cranberry); }
+.cats-answer.ok small { color: var(--pine); }
+.cats-answer:not(.ok) strong { text-decoration: line-through; color: var(--ink-muted); }
+.cats-no { flex: none; min-height: 44px; }
+.cats-shell .reaction-bar { flex-wrap: nowrap; }
+.cats-shell .react-btn { padding: 7px 12px; }
+.cats-blank { text-align: center; }
+.cats-total { font-family: var(--font-display); font-size: 1.5rem; color: var(--pine); }
+
+.cats-recap { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.cats-recap li { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; align-items: baseline; }
+.cats-recap span { grid-column: 1 / 3; font-size: 0.82rem; color: var(--ink-muted); }
+.cats-recap strong { overflow-wrap: anywhere; }
+.cats-recap small { font-weight: 600; color: var(--cranberry); }
+.cats-recap li.ok small { color: var(--pine); }
+
+/* While playing, the site header scrolls away so the letter and clock can take the top */
+body:has(#view-cats.active) .topbar { position: static; }
+body:has(#view-cats.active) { overflow-x: clip; } /* "hidden" would stop anything inside from sticking */
+@media (prefers-reduced-motion: reduce) { .cats-intro b, .cats-review.fresh .cats-answer { animation: none; } }
