@@ -229,6 +229,7 @@
             <span>🟩 ${e.elfleWins || 0} race wins</span>
             <span>🎨 ${e.telestrationsAwards || 0} awards</span>
             <span>🎲 ${e.enojesWins || 0} board wins</span>
+            <span>🎅 ${e.catsWins || 0} category wins</span>
           </div>
         </div>
         <strong style="font-family:var(--font-mono); font-size:0.9rem; color:var(--pine);">${(e.dailySolved || 0)} daily</strong>
@@ -419,6 +420,7 @@
     }
     window.HW_DRAW.reset();
     window.HW_ENOJES.reset();
+    window.HW_CATS.reset();
     activeRoomCode = null;
     activePlayerId = null;
     activeRoomState = null;
@@ -448,6 +450,9 @@
     } else if (rs.phase.startsWith('enojes_')) {
       showView('enojes');
       window.HW_ENOJES.syncMultiplayer(rs, activePlayerId);
+    } else if (rs.phase.startsWith('cats_')) {
+      showView('cats');
+      window.HW_CATS.syncMultiplayer(rs, activePlayerId);
     }
   }
 
@@ -468,7 +473,7 @@
     `).join('');
 
     const { game } = rs.settings;
-    for (const [id, name] of [['elfle', 'elfle'], ['draw', 'telestrations'], ['enojes', 'enojes']]) {
+    for (const [id, name] of [['elfle', 'elfle'], ['draw', 'telestrations'], ['enojes', 'enojes'], ['cats', 'cats']]) {
       document.getElementById(`set-game-${id}`).classList.toggle('active', game === name);
       document.getElementById(`settings-${id}`).style.display = game === name ? '' : 'none';
     }
@@ -479,7 +484,10 @@
     document.getElementById('set-enojes-exit').value = String(rs.settings.enojesExit);
     document.getElementById('set-enojes-bots').value = String(rs.settings.enojesBots);
 
-    ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
+    document.getElementById('set-cats-rounds').value = String(rs.settings.catsRounds);
+    document.getElementById('set-cats-timer').value = String(rs.settings.catsTimer);
+
+    ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-game-cats', 'set-cats-rounds', 'set-cats-timer', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
       'set-enojes-pieces', 'set-enojes-exit', 'set-enojes-bots'].forEach(id => {
       document.getElementById(id).disabled = !isHost;
     });
@@ -569,6 +577,15 @@
       }
     });
 
+    window.HW_CATS.init({
+      api, toast, confetti: burstConfetti,
+      onState: handleRoomState,
+      onExit: () => {
+        if (activeRoomState && activeRoomState.phase.startsWith('cats_')) leaveRoom();
+        else { showView('home'); refreshPortal(); }
+      }
+    });
+
     // Header actions
     document.getElementById('brand-home-btn').addEventListener('click', () => { showView('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); refreshPortal(); });
     document.getElementById('header-room-chip').addEventListener('click', () => { if (activeRoomState) handleRoomState(activeRoomState); });
@@ -603,6 +620,11 @@
     document.getElementById('card-solo-enojes-btn').addEventListener('click', () => {
       showView('enojes');
       window.HW_ENOJES.startSolo(profile);
+    });
+    document.getElementById('card-host-cats-btn').addEventListener('click', () => createRoom('cats'));
+    document.getElementById('card-solo-cats-btn').addEventListener('click', () => {
+      showView('cats');
+      window.HW_CATS.startSolo();
     });
     document.getElementById('share-portal-btn').addEventListener('click', () => copyShareLink(null));
 
@@ -648,6 +670,9 @@
     document.getElementById('set-game-elfle').addEventListener('click', () => updateRoomSetting({ game: 'elfle' }));
     document.getElementById('set-game-draw').addEventListener('click', () => updateRoomSetting({ game: 'telestrations' }));
     document.getElementById('set-game-enojes').addEventListener('click', () => updateRoomSetting({ game: 'enojes' }));
+    document.getElementById('set-game-cats').addEventListener('click', () => updateRoomSetting({ game: 'cats' }));
+    document.getElementById('set-cats-rounds').addEventListener('change', e => updateRoomSetting({ catsRounds: Number(e.target.value) }));
+    document.getElementById('set-cats-timer').addEventListener('change', e => updateRoomSetting({ catsTimer: Number(e.target.value) }));
     document.getElementById('set-enojes-pieces').addEventListener('change', e => updateRoomSetting({ enojesPieces: Number(e.target.value) }));
     document.getElementById('set-enojes-exit').addEventListener('change', e => updateRoomSetting({ enojesExit: Number(e.target.value) }));
     document.getElementById('set-enojes-bots').addEventListener('change', e => updateRoomSetting({ enojesBots: Number(e.target.value) }));

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Hearth &amp; Word — Family Holiday Game Portal</title>
-  <meta name="description" content="Installable holiday family game night portal featuring Elf-le (daily & live competitive Wordle race) Tinsel-strations (drawing + word telephone) and No Te Enojes (the classic dice race)." />
+  <meta name="description" content="Installable holiday family game night portal featuring Elf-le (daily & live competitive Wordle race) Tinsel-strations (drawing + word telephone), No Te Enojes (the classic dice race) and Santa-gories (same-letter categories)." />
   <meta name="theme-color" content="#1E4D3B" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
 </head>
 <body>
   <canvas id="confetti-canvas" aria-hidden="true"></canvas>
@@ -153,6 +153,27 @@
             <button id="card-solo-enojes-btn" class="btn btn-outline" type="button">Play vs. Computer</button>
           </div>
         </article>
+
+        <article class="game-card">
+          <div class="game-card-top">
+            <div class="game-icon pine" aria-hidden="true">🎅</div>
+            <span class="game-meta">Quick Thinking · 1–16 Players</span>
+          </div>
+          <h3>Santa-gories</h3>
+          <p>
+            A food, a city and a terrible gift, all starting with S. Think of something nobody else will.
+          </p>
+          <ol class="how-steps">
+            <li><span aria-hidden="true">🔤</span> Everyone gets the same letter</li>
+            <li><span aria-hidden="true">✍️</span> Fill in six categories before time runs out</li>
+            <li><span aria-hidden="true">👯</span> Same answer as someone else? No point</li>
+            <li><span aria-hidden="true">🙅</span> Vote out anything you don’t believe</li>
+          </ol>
+          <div class="game-card-actions">
+            <button id="card-host-cats-btn" class="btn btn-pine" type="button">Play Together</button>
+            <button id="card-solo-cats-btn" class="btn btn-outline" type="button">Try It Solo</button>
+          </div>
+        </article>
       </div>
 
       <!-- Lower Portal Tabs -->
@@ -167,7 +188,7 @@
           <div class="row-between">
             <div>
               <h3>Holiday Trophy Shelf</h3>
-              <p class="muted">Live scores across Daily Elf-le, Blitz Races, Tinsel-strations awards, and No Te Enojes wins.</p>
+              <p class="muted">Live scores across Daily Elf-le, Blitz Races, Tinsel-strations awards, No Te Enojes and Santa-gories wins.</p>
             </div>
             <div id="daily-solvers-badge" class="word-chip" style="display:none;"></div>
           </div>
@@ -260,6 +281,7 @@
               <button id="set-game-elfle" type="button" class="active">🟩 Elf-le Race</button>
               <button id="set-game-draw" type="button">🎨 Tinsel-strations</button>
               <button id="set-game-enojes" type="button">🎲 No Te Enojes</button>
+              <button id="set-game-cats" type="button">🎅 Santa-gories</button>
             </div>
           </div>
 
@@ -337,6 +359,32 @@
             <p class="muted">Six can play at once. Anyone else can watch and goes first next game.</p>
           </div>
 
+          <div id="settings-cats" style="display:none;">
+            <div class="setting-group">
+              <label for="set-cats-rounds">Rounds</label>
+              <select id="set-cats-rounds" class="select">
+                <option value="1">1 round (Quick)</option>
+                <option value="3" selected>3 rounds (Classic)</option>
+                <option value="5">5 rounds (Long)</option>
+              </select>
+            </div>
+            <div class="setting-group">
+              <label for="set-cats-timer">Writing Time</label>
+              <select id="set-cats-timer" class="select">
+                <option value="60">60 seconds (Frantic)</option>
+                <option value="90" selected>90 seconds (Classic)</option>
+                <option value="120">2 minutes (Easygoing)</option>
+                <option value="0">Relaxed (No Timer)</option>
+              </select>
+            </div>
+            <ol class="how-steps">
+              <li><span aria-hidden="true">🔤</span> Everyone gets the same letter</li>
+              <li><span aria-hidden="true">✍️</span> Fill in six categories before time runs out</li>
+              <li><span aria-hidden="true">👯</span> Same answer as someone else? No point</li>
+              <li><span aria-hidden="true">🙅</span> Vote out anything you don’t believe</li>
+            </ol>
+          </div>
+
           <button id="lobby-start-btn" class="btn btn-pine btn-lg btn-block mt-3" type="button">
             Start Game
           </button>
@@ -386,6 +434,11 @@
     <!-- ═══════════════ VIEW: NO TE ENOJES (Live, Couch & vs. Computer) ═══════════════ -->
     <section id="view-enojes" class="view">
       <div id="enojes-content"></div>
+    </section>
+
+    <!-- ═══════════════ VIEW: SANTA-GORIES (Live & Solo) ═══════════════ -->
+    <section id="view-cats" class="view">
+      <div id="cats-content" class="cats-shell"></div>
     </section>
   </main>
 
@@ -462,6 +515,8 @@
   <script src="/js/draw.js"></script>
   <script src="/js/enojes-rules.js"></script>
   <script src="/js/enojes.js"></script>
+  <script src="/js/cats-rules.js"></script>
+  <script src="/js/cats.js"></script>
   <script src="/js/tracks.js"></script>
   <script src="/js/music.js"></script>
   <script src="/js/app.js"></script>
