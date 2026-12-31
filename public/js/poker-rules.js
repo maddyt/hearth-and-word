@@ -86,6 +86,9 @@
     return made(0, best(5));
   }
 
+  /** 0 for a high card up to 8 for a straight flush. */
+  const category = cards => Math.floor(score(cards) / 14 ** 5);
+
   const ONE = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'jack', 'queen', 'king', 'ace'];
   const many = r => `${ONE[r]}s`;
   const cap = s => s[0].toUpperCase() + s.slice(1);
@@ -451,5 +454,5 @@
     return { type: 'fold' };
   }
 
-  return { MAX_SEATS, START_CHIPS, COMPUTERS, score, describe, bestFive, newGame, legal, act, deal, pots, show, next, standings, view, autoDelay, autoStep, winChance };
+  return { MAX_SEATS, START_CHIPS, COMPUTERS, score, category, describe, bestFive, newGame, legal, act, deal, pots, show, next, standings, view, autoDelay, autoStep, winChance };
 });
