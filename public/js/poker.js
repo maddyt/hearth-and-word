@@ -1,5 +1,5 @@
 /**
- * Texas Hold'em: the table. Live rooms (SSE) and solo against the computer.
+ * Texas Holly'em: the table. Live rooms (SSE) and solo against the computer.
  */
 (function () {
   const RULES = window.HW_POKER_RULES;
@@ -7,6 +7,7 @@
   const SUITS = ['♠', '♥', '♦', '♣'].map(s => `${s}\uFE0E`); // keeps phones from drawing them as emoji
   const SUIT_NAMES = ['spades', 'hearts', 'diamonds', 'clubs'];
   const RANK_NAMES = { J: 'Jack', Q: 'Queen', K: 'King', A: 'Ace' };
+  const FACES = { J: '🧝', Q: '🤶', K: '🎅', A: '🌟' }; // drawn on the big cards only
   const HANDS = [
     ['Royal flush', 'A♠ K♠ Q♠ J♠ 10♠'],
     ['Straight flush', '9♥ 8♥ 7♥ 6♥ 5♥'],
@@ -49,7 +50,7 @@
     if (card === null) return `<i class="poker-card back ${extra}" aria-hidden="true"></i>`;
     const rank = RANKS[card >> 2];
     const suit = card & 3;
-    return `<i class="poker-card ${suit === 1 || suit === 2 ? 'red' : ''} ${extra}" role="img" aria-label="${RANK_NAMES[rank] || rank} of ${SUIT_NAMES[suit]}"><b>${rank}</b><span>${SUITS[suit]}</span></i>`;
+    return `<i class="poker-card ${suit === 1 || suit === 2 ? 'red' : ''} ${extra}" role="img" aria-label="${RANK_NAMES[rank] || rank} of ${SUIT_NAMES[suit]}"><b>${rank}</b><span>${SUITS[suit]}</span>${FACES[rank] ? `<em aria-hidden="true">${FACES[rank]}</em>` : ''}</i>`;
   }
 
   // ── The frame, built once per game ──
@@ -57,13 +58,15 @@
     root.innerHTML = `
       <div class="poker-stage">
         <div class="poker-head">
-          <h2>Texas Hold’em</h2>
+          <h2>Texas Holly’em <span aria-hidden="true">🌿</span></h2>
           <div>
             <button id="poker-ranks-btn" class="btn btn-ghost btn-sm" type="button">Hand ranks</button>
             <button id="poker-exit-btn" class="btn btn-ghost btn-sm" type="button">← Leave</button>
           </div>
         </div>
         <div class="poker-table">
+          <div class="poker-lights" aria-hidden="true">${'<i></i>'.repeat(14)}</div>
+          <div class="poker-snow" aria-hidden="true"></div>
           <div class="poker-info"><span id="poker-info-text"></span><button id="poker-end-btn" type="button" hidden>End game</button></div>
           <div class="poker-seats"></div>
           <div class="poker-middle">
@@ -178,7 +181,7 @@
     const done = game.stage === 'result' || over;
     const best = new Set(done ? game.results.flatMap(r => r.best) : []);
     const already = before && before.game.handNo === game.handNo ? before.game.board.length : 0;
-    $('.poker-pot').innerHTML = `Pot <strong>${num(game.pot)}</strong>`;
+    $('.poker-pot').innerHTML = `<span aria-hidden="true">🎁</span> Pot <strong>${num(game.pot)}</strong>`;
     $('.poker-board').innerHTML = Array.from({ length: 5 }, (_, i) => (i < game.board.length
       ? cardHtml(game.board[i], `${i >= already ? 'new' : ''} ${best.size ? (best.has(game.board[i]) ? 'best' : 'dull') : ''}`)
       : '<i class="poker-card slot" aria-hidden="true"></i>')).join('');

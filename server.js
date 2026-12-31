@@ -729,7 +729,7 @@ function gridView(room, playerId) {
   return view;
 }
 
-// ─── Texas Hold'em Logic ──────────────────────────────────────────────────────
+// ─── Texas Holly'em Logic ──────────────────────────────────────────────────────
 const POKER_PACE = Number(process.env.POKER_PACE) || 1; // tests speed the table up
 
 /** Returns false when there aren't enough players, counting computer ones. */
@@ -1530,7 +1530,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // ── Texas Hold'em Actions ──
+      // ── Texas Holly'em Actions ──
       if (action.startsWith('poker/') && req.method === 'POST') {
         const po = room.poker;
         const reply = () => sendJson(res, 200, { ok: true, state: sanitizeRoomForPlayer(room, player.id) });

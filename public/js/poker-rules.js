@@ -1,5 +1,5 @@
 /**
- * Texas Hold'em: the rules, shared by the server (live rooms) and the browser (solo games).
+ * Texas Holly'em (regular Texas Hold'em): the rules, shared by the server (live rooms) and the browser (solo games).
  *
  * Standard no-limit rules with pretend chips:
  *  - Everyone starts with the same chips. Last one with chips wins, or whoever has the most
