@@ -8,6 +8,7 @@ const ENOJES = require('./public/js/enojes-rules.js');
 const CATS = require('./public/js/cats-rules.js');
 const GRID = require('./public/js/grid-rules.js');
 const gridBoard = require('./grid-board.js');
+const POKER = require('./public/js/poker-rules.js');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -79,6 +80,7 @@ function recordPlayerStat(name, updates) {
   if (updates.enojesWins) entry.enojesWins = (entry.enojesWins || 0) + updates.enojesWins;
   if (updates.catsWins) entry.catsWins = (entry.catsWins || 0) + updates.catsWins;
   if (updates.gridWins) entry.gridWins = (entry.gridWins || 0) + updates.gridWins;
+  if (updates.pokerWins) entry.pokerWins = (entry.pokerWins || 0) + updates.pokerWins;
   if (updates.gamesPlayed) entry.gamesPlayed += updates.gamesPlayed;
   if (updates.dailyDate) {
     const d = updates.dailyDate;
@@ -101,7 +103,7 @@ const FRIENDLY_CODES = [
   'GLOW', 'TREE', 'WARM', 'FIRE', 'NOEL', 'SLED', 'GOLD', 'WISH'
 ];
 
-const GAMES = ['elfle', 'telestrations', 'enojes', 'cats', 'grid'];
+const GAMES = ['elfle', 'telestrations', 'enojes', 'cats', 'grid', 'poker'];
 const rooms = new Map(); // code -> room object
 
 function generateRoomCode() {
@@ -144,7 +146,7 @@ function sanitizeRoomForPlayer(room, playerId) {
     code: room.code,
     rev: room.rev || 0,
     hostId: room.hostId,
-    phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal' | 'enojes_playing' | 'enojes_over' | 'cats_writing' | 'cats_review' | 'cats_scores' | 'cats_over' | 'grid_playing' | 'grid_scores' | 'grid_over'
+    phase: room.phase, // 'lobby' | 'elfle_playing' | 'elfle_round_end' | 'elfle_gameover' | 'draw_playing' | 'draw_reveal' | 'enojes_playing' | 'enojes_over' | 'cats_writing' | 'cats_review' | 'cats_scores' | 'cats_over' | 'grid_playing' | 'grid_scores' | 'grid_over' | 'poker_playing' | 'poker_over'
     settings: room.settings,
     players: room.players.map(p => ({
       id: p.id,
@@ -263,6 +265,7 @@ function sanitizeRoomForPlayer(room, playerId) {
 
   if (room.cats && room.phase.startsWith('cats_')) base.cats = catsView(room, playerId);
   if (room.grid && room.phase.startsWith('grid_')) base.grid = gridView(room, playerId);
+  if (room.poker && room.phase.startsWith('poker_')) base.poker = pokerView(room, playerId);
 
   return base;
 }
@@ -726,6 +729,98 @@ function gridView(room, playerId) {
   return view;
 }
 
+// ─── Texas Hold'em Logic ──────────────────────────────────────────────────────
+const POKER_PACE = Number(process.env.POKER_PACE) || 1; // tests speed the table up
+
+/** Returns false when there aren't enough players, counting computer ones. */
+function startPoker(room) {
+  const present = room.players.filter(p => !isAway(p, 10000));
+  // Nine seats: whoever sat out before goes first
+  const people = [...present].sort((a, b) => (a.pokerGames || 0) - (b.pokerGames || 0)).slice(0, POKER.MAX_SEATS);
+  const computers = POKER.COMPUTERS.slice(0, Math.min(room.settings.pokerBots, POKER.MAX_SEATS - people.length));
+  if (people.length + computers.length < 2) return false;
+  people.forEach(p => { p.pokerGames = (p.pokerGames || 0) + 1; });
+  const seats = [
+    ...room.players.filter(p => people.includes(p)).map(({ id, name, emoji, color }) => ({ id, name, emoji, color, bot: false })),
+    ...computers
+  ];
+  clearTimeout(room.poker?.timer);
+  room.poker = {
+    gameId: crypto.randomBytes(6).toString('hex'),
+    game: POKER.newGame(seats, { every: room.settings.pokerEvery, first: crypto.randomInt(seats.length) }, crypto.randomInt),
+    turnAt: Date.now(),
+    cover: -1, // the turn (game.seq) the others asked to skip
+    timer: null
+  };
+  room.phase = 'poker_playing';
+  schedulePoker(room);
+  broadcastRoom(room);
+  return true;
+}
+
+/** The computer plays for people who left. A phone that dropped off only checks or folds, so nobody else bets its chips. */
+function pokerMode(room, seatIdx) {
+  const po = room.poker;
+  const seat = po.game.seats[seatIdx];
+  const member = seat && !seat.bot && room.players.find(p => p.id === seat.id);
+  if (!member) return 'computer';
+  return isAway(member) || (po.cover === po.game.seq && seatIdx === po.game.turn) ? 'idle' : '';
+}
+
+/** Queues whatever happens next by itself. Safe to call at any time. */
+function schedulePoker(room) {
+  const po = room.poker;
+  if (room.phase !== 'poker_playing' || po.timer) return;
+  // Everyone's phone is off: hold the game until someone is back
+  if (!room.players.some(p => p.clients.size > 0)) return;
+  const { game } = po;
+  const { seq } = game;
+  const delay = POKER.autoDelay(game, game.stage === 'bet' ? pokerMode(room, game.turn) : '');
+  if (delay === null) return;
+  po.nextAt = Date.now() + delay * POKER_PACE;
+  po.timer = setTimeout(() => {
+    po.timer = null;
+    if (rooms.get(room.code) !== room || room.poker !== po || room.phase !== 'poker_playing') return;
+    if (game.seq === seq && room.players.some(p => p.clients.size > 0)) stepPoker(room);
+    else schedulePoker(room);
+  }, delay * POKER_PACE);
+}
+
+function stepPoker(room) {
+  const { game } = room.poker;
+  // Once only computers have chips, there is nothing left to watch
+  const finish = !game.seats.some(s => s.chips > 0 && !s.bot && room.players.some(p => p.id === s.id));
+  if (POKER.autoStep(game, game.stage === 'bet' ? pokerMode(room, game.turn) : '', crypto.randomInt, finish)) pokerMoved(room);
+  else schedulePoker(room); // they came back just in time, so it's theirs to play
+}
+
+function pokerMoved(room) {
+  const po = room.poker;
+  clearTimeout(po.timer);
+  po.timer = null;
+  po.turnAt = Date.now();
+  if (po.game.stage === 'over') {
+    room.phase = 'poker_over';
+    po.game.seats.forEach((s, i) => {
+      if (!s.bot) recordPlayerStat(s.name, { gamesPlayed: 1, pokerWins: i === po.game.winner ? 1 : 0 });
+    });
+  }
+  schedulePoker(room);
+  broadcastRoom(room);
+}
+
+function pokerView(room, playerId) {
+  const po = room.poker;
+  const mySeat = po.game.seats.findIndex(s => s.id === playerId);
+  return {
+    gameId: po.gameId,
+    game: POKER.view(po.game, mySeat),
+    mySeat,
+    modes: po.game.seats.map((_, i) => pokerMode(room, i)),
+    skipInMs: Math.max(0, po.turnAt + SKIP_AFTER_MS - Date.now())
+  };
+}
+
 /** Hands the host's buttons to someone who is here; the room's owner gets them back on return. */
 function ensureHost(room) {
   const present = room.players.find(p => p.clients.size > 0);
@@ -753,6 +848,7 @@ function leaveRoom(room, player) {
   advanceCats(room);
   advanceGrid(room);
   scheduleEnojes(room);
+  if (room.poker) schedulePoker(room);
   broadcastRoom(room);
 }
 
@@ -761,6 +857,7 @@ setInterval(() => {
     const hostChanged = ensureHost(room);
     const moved = (room.phase === 'draw_playing' && advanceDraw(room)) || advanceCats(room) || advanceGrid(room);
     scheduleEnojes(room); // picks up seats whose phone has now been gone too long
+    if (room.poker) schedulePoker(room);
     if (hostChanged || moved) broadcastRoom(room);
   }
 }, 2000);
@@ -962,14 +1059,17 @@ const server = http.createServer(async (req, res) => {
           catsTimer: 90,
           gridRounds: 3,
           gridTimer: 120,
-          gridShared: true
+          gridShared: true,
+          pokerEvery: 8,
+          pokerBots: 0
         },
         players: [{ id: playerId, name, color, emoji, score: 0, clients: new Set(), disconnectedAt: Date.now() }],
         elfle: null,
         draw: null,
         enojes: null,
         cats: null,
-        grid: null
+        grid: null,
+        poker: null
       };
       rooms.set(code, room);
       return sendJson(res, 201, { code, playerId, state: sanitizeRoomForPlayer(room, playerId) });
@@ -999,6 +1099,7 @@ const server = http.createServer(async (req, res) => {
         if (room.ownerId === playerId) room.hostId = playerId;
         res.write(`event: state\ndata: ${JSON.stringify(sanitizeRoomForPlayer(room, playerId))}\n\n`);
         scheduleEnojes(room);
+        if (room.poker) schedulePoker(room);
         broadcastRoom(room);
 
         req.on('close', () => {
@@ -1057,6 +1158,9 @@ const server = http.createServer(async (req, res) => {
         const oldSeat = room.phase === 'enojes_playing' && room.enojes.game.seats.find(s =>
           !s.bot && s.name === name && !room.players.some(p => p.id === s.id));
         if (oldSeat) oldSeat.id = playerId;
+        const oldChair = room.phase === 'poker_playing' && room.poker.game.seats.find(s =>
+          !s.bot && s.name === name && !room.players.some(p => p.id === s.id));
+        if (oldChair) oldChair.id = playerId;
         if (room.phase.startsWith('cats_')) {
           const { seats } = room.cats;
           const mine = seats.find(s => s.name === name && !room.players.some(p => p.id === s.id));
@@ -1096,6 +1200,8 @@ const server = http.createServer(async (req, res) => {
         if (body.gridRounds !== undefined) room.settings.gridRounds = [1, 3, 5].includes(Number(body.gridRounds)) ? Number(body.gridRounds) : 3;
         if (body.gridTimer !== undefined) room.settings.gridTimer = [60, 120, 180].includes(Number(body.gridTimer)) ? Number(body.gridTimer) : 120;
         if (body.gridShared !== undefined) room.settings.gridShared = !!body.gridShared;
+        if (body.pokerEvery !== undefined) room.settings.pokerEvery = [0, 4, 8].includes(Number(body.pokerEvery)) ? Number(body.pokerEvery) : 8;
+        if (body.pokerBots !== undefined) room.settings.pokerBots = Math.max(0, Math.min(Math.floor(Number(body.pokerBots)) || 0, POKER.COMPUTERS.length));
         broadcastRoom(room);
         return sendJson(res, 200, { ok: true });
       }
@@ -1113,6 +1219,9 @@ const server = http.createServer(async (req, res) => {
         } else if (room.settings.game === 'grid') {
           if (['grid_playing', 'grid_scores'].includes(room.phase)) return sendJson(res, 200, { ok: true }); // double tap
           if (!startGrid(room)) return sendJson(res, 400, { error: 'You need one more player. Send the invite, or try it solo from the home page!' });
+        } else if (room.settings.game === 'poker') {
+          if (room.phase === 'poker_playing') return sendJson(res, 200, { ok: true }); // double tap
+          if (!startPoker(room)) return sendJson(res, 400, { error: 'You need one more player. Send the invite, or add a computer player!' });
         } else {
           startElfleMatch(room);
         }
@@ -1417,6 +1526,50 @@ const server = http.createServer(async (req, res) => {
         if (action === 'grid/next-round') {
           if (!isHost) return sendJson(res, 403, { error: 'Only the host starts the next round.' });
           if (room.phase === 'grid_scores') startGridRound(room);
+          return reply();
+        }
+      }
+
+      // ── Texas Hold'em Actions ──
+      if (action.startsWith('poker/') && req.method === 'POST') {
+        const po = room.poker;
+        const reply = () => sendJson(res, 200, { ok: true, state: sanitizeRoomForPlayer(room, player.id) });
+        if (room.phase !== 'poker_playing' || body.gameId !== po.gameId) return reply();
+        const { game } = po;
+
+        if (action === 'poker/end') {
+          if (!isHost) return sendJson(res, 403, { error: 'Only the host can end the game.' });
+          game.ending = true;
+          broadcastRoom(room);
+          return reply();
+        }
+        // seq drops late and doubled taps
+        if (body.seq !== game.seq) return reply();
+
+        if (action === 'poker/act') {
+          if (game.stage !== 'bet') return reply();
+          if (game.seats[game.turn].id !== player.id) return sendJson(res, 403, { error: 'It’s not your turn yet.' });
+          if (!POKER.act(game, body.type, body.to)) return sendJson(res, 400, { error: 'You can’t do that right now.' });
+          pokerMoved(room);
+          return reply();
+        }
+
+        if (action === 'poker/skip') {
+          if (game.stage !== 'bet') return reply();
+          if (Date.now() - po.turnAt < SKIP_AFTER_MS) return sendJson(res, 403, { error: 'Give them a minute first!' });
+          po.cover = game.seq;
+          schedulePoker(room);
+          return reply();
+        }
+
+        if (action === 'poker/show') {
+          if (POKER.show(game, game.seats.findIndex(s => s.id === player.id))) broadcastRoom(room);
+          return reply();
+        }
+
+        if (action === 'poker/next') {
+          if (!isHost) return sendJson(res, 403, { error: 'Only the host can deal early.' });
+          if (game.stage === 'result') stepPoker(room);
           return reply();
         }
       }

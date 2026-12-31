@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hearth-and-word-v6';
+const CACHE_NAME = 'hearth-and-word-v7';
 const ASSETS = [
   '/',
   '/index.html',
@@ -16,6 +16,8 @@ const ASSETS = [
   '/js/cats.js',
   '/js/grid-rules.js',
   '/js/grid.js',
+  '/js/poker-rules.js',
+  '/js/poker.js',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',

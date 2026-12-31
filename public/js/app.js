@@ -231,6 +231,7 @@
             <span>🎲 ${e.enojesWins || 0} board wins</span>
             <span>🎅 ${e.catsWins || 0} category wins</span>
             <span>🥛 ${e.gridWins || 0} grid wins</span>
+            <span>🃏 ${e.pokerWins || 0} poker wins</span>
           </div>
         </div>
         <strong style="font-family:var(--font-mono); font-size:0.9rem; color:var(--pine);">${(e.dailySolved || 0)} daily</strong>
@@ -426,6 +427,7 @@
     window.HW_ENOJES.reset();
     window.HW_CATS.reset();
     window.HW_GRID.reset();
+    window.HW_POKER.reset();
     activeRoomCode = null;
     activePlayerId = null;
     activeRoomState = null;
@@ -461,6 +463,9 @@
     } else if (rs.phase.startsWith('grid_')) {
       showView('grid');
       window.HW_GRID.syncMultiplayer(rs, activePlayerId);
+    } else if (rs.phase.startsWith('poker_')) {
+      showView('poker');
+      window.HW_POKER.syncMultiplayer(rs, activePlayerId);
     }
   }
 
@@ -481,7 +486,7 @@
     `).join('');
 
     const { game } = rs.settings;
-    for (const [id, name] of [['elfle', 'elfle'], ['draw', 'telestrations'], ['enojes', 'enojes'], ['cats', 'cats'], ['grid', 'grid']]) {
+    for (const [id, name] of [['elfle', 'elfle'], ['draw', 'telestrations'], ['enojes', 'enojes'], ['cats', 'cats'], ['grid', 'grid'], ['poker', 'poker']]) {
       document.getElementById(`set-game-${id}`).classList.toggle('active', game === name);
       document.getElementById(`settings-${id}`).style.display = game === name ? '' : 'none';
     }
@@ -498,7 +503,10 @@
     document.getElementById('set-grid-timer').value = String(rs.settings.gridTimer);
     document.getElementById('set-grid-shared').value = rs.settings.gridShared ? 'yes' : 'no';
 
-    ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-game-cats', 'set-cats-rounds', 'set-cats-timer', 'set-game-grid', 'set-grid-rounds', 'set-grid-timer', 'set-grid-shared', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
+    document.getElementById('set-poker-every').value = String(rs.settings.pokerEvery);
+    document.getElementById('set-poker-bots').value = String(rs.settings.pokerBots);
+
+    ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-game-cats', 'set-cats-rounds', 'set-cats-timer', 'set-game-grid', 'set-grid-rounds', 'set-grid-timer', 'set-grid-shared', 'set-game-poker', 'set-poker-every', 'set-poker-bots', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
       'set-enojes-pieces', 'set-enojes-exit', 'set-enojes-bots'].forEach(id => {
       document.getElementById(id).disabled = !isHost;
     });
@@ -506,7 +514,7 @@
     document.getElementById('lobby-nonhost-msg').style.display = isHost ? 'none' : '';
     document.getElementById('lobby-host-note').textContent = isHost ? 'You’re the host — pick the game and press Start!' : 'The host is picking tonight’s game.';
     const startBtn = document.getElementById('lobby-start-btn');
-    const seated = rs.players.filter(p => p.connected).length + (game === 'enojes' ? rs.settings.enojesBots : 0);
+    const seated = rs.players.filter(p => p.connected).length + ({ enojes: rs.settings.enojesBots, poker: rs.settings.pokerBots }[game] || 0);
     const atTable = Math.min(Math.max(seated, 2), 6);
     document.getElementById('enojes-length').textContent = `About ${ENOJES_MINUTES[rs.settings.enojesPieces][atTable - 2]} minutes with ${atTable} players.`;
     const needsFriend = game !== 'elfle' && seated < 2;
@@ -606,6 +614,15 @@
       }
     });
 
+    window.HW_POKER.init({
+      api, toast, confetti: burstConfetti,
+      onState: handleRoomState,
+      onExit: () => {
+        if (activeRoomState && activeRoomState.phase.startsWith('poker_')) leaveRoom();
+        else { showView('home'); refreshPortal(); }
+      }
+    });
+
     // Header actions
     document.getElementById('brand-home-btn').addEventListener('click', () => { showView('home'); window.scrollTo({ top: 0, behavior: 'smooth' }); refreshPortal(); });
     document.getElementById('header-room-chip').addEventListener('click', () => { if (activeRoomState) handleRoomState(activeRoomState); });
@@ -650,6 +667,11 @@
     document.getElementById('card-solo-grid-btn').addEventListener('click', () => {
       showView('grid');
       window.HW_GRID.startSolo();
+    });
+    document.getElementById('card-host-poker-btn').addEventListener('click', () => createRoom('poker'));
+    document.getElementById('card-solo-poker-btn').addEventListener('click', () => {
+      showView('poker');
+      window.HW_POKER.startSolo(profile);
     });
     document.getElementById('share-portal-btn').addEventListener('click', () => copyShareLink(null));
 
@@ -702,6 +724,9 @@
     document.getElementById('set-grid-rounds').addEventListener('change', e => updateRoomSetting({ gridRounds: Number(e.target.value) }));
     document.getElementById('set-grid-timer').addEventListener('change', e => updateRoomSetting({ gridTimer: Number(e.target.value) }));
     document.getElementById('set-grid-shared').addEventListener('change', e => updateRoomSetting({ gridShared: e.target.value === 'yes' }));
+    document.getElementById('set-game-poker').addEventListener('click', () => updateRoomSetting({ game: 'poker' }));
+    document.getElementById('set-poker-every').addEventListener('change', e => updateRoomSetting({ pokerEvery: Number(e.target.value) }));
+    document.getElementById('set-poker-bots').addEventListener('change', e => updateRoomSetting({ pokerBots: Number(e.target.value) }));
     document.getElementById('set-enojes-pieces').addEventListener('change', e => updateRoomSetting({ enojesPieces: Number(e.target.value) }));
     document.getElementById('set-enojes-exit').addEventListener('change', e => updateRoomSetting({ enojesExit: Number(e.target.value) }));
     document.getElementById('set-enojes-bots').addEventListener('change', e => updateRoomSetting({ enojesBots: Number(e.target.value) }));

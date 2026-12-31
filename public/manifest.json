@@ -1,7 +1,7 @@
 {
   "name": "Hearth & Word — Family Holiday Games",
   "short_name": "Hearth & Word",
-  "description": "Installable family game night portal featuring Elf-le (competitive Wordle race + daily), Tinsel-strations (drawing + word telephone), No Te Enojes (the classic dice race), Santa-gories (same-letter categories) and Nog-gle (letter grid word race).",
+  "description": "Installable family game night portal featuring Elf-le (competitive Wordle race + daily), Tinsel-strations (drawing + word telephone), No Te Enojes (the classic dice race), Santa-gories (same-letter categories), Nog-gle (letter grid word race) and Texas Hold'em.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
