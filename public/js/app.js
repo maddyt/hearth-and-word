@@ -673,6 +673,7 @@
       showView('poker');
       window.HW_POKER.startSolo(profile);
     });
+    for (const id of ['card-help-poker-btn', 'lobby-help-poker-btn']) document.getElementById(id).addEventListener('click', window.HW_POKER.openHelp);
     document.getElementById('share-portal-btn').addEventListener('click', () => copyShareLink(null));
 
     // Couch modal

@@ -21,11 +21,29 @@
     ['High card', 'A♣']
   ];
 
+  // [the shared cards on the table, what it's called, what happens]
+  const ROUNDS = [
+    [0, 'Your two cards', 'Only you can see them. Bet if you like them.'],
+    [3, 'The flop', 'Three cards for everyone to share. Bet again.'],
+    [4, 'The turn', 'A fourth shared card. Bet again.'],
+    [5, 'The river', 'The fifth and last shared card. Last bets.'],
+    [6, 'The showdown', 'Everyone still in shows their cards. Best five-card hand wins the pot.']
+  ];
+  const MOVES = [
+    ['Check', 'Stay in for free. Only when there’s no bet to match.'],
+    ['Call', 'Match the bet to stay in.'],
+    ['Bet or Raise', 'Make it cost more. The others must match it or fold.'],
+    ['Fold', 'Drop out until the next hand. You lose only what you already put in.'],
+    ['All in', 'Bet every chip you have.']
+  ];
+
   let apiFn, toastFn, confettiFn, onExitFn, onStateFn;
   let root = null;
   let shown = null; // the view on screen
   let raise = null; // { seq, to } while the raise panel is open
   let hidden = false; // my cards turned face down, for playing side by side
+  let tips = loadTips(); // the one-line help on the table
+  let help = null; // the rules sheet, shared by the lobby and the table
   let local = null; // a game that lives on this device
   let localTimer = null;
   let skipTimer = null;
@@ -33,6 +51,7 @@
   function init(opts) {
     ({ api: apiFn, toast: toastFn, confetti: confettiFn, onExit: onExitFn, onState: onStateFn } = opts);
     root = document.getElementById('poker-content');
+    buildHelp();
   }
 
   function reset() {
@@ -53,6 +72,103 @@
     return `<i class="poker-card ${suit === 1 || suit === 2 ? 'red' : ''} ${extra}" role="img" aria-label="${RANK_NAMES[rank] || rank} of ${SUIT_NAMES[suit]}"><b>${rank}</b><span>${SUITS[suit]}</span>${FACES[rank] ? `<em aria-hidden="true">${FACES[rank]}</em>` : ''}</i>`;
   }
 
+  // ── Help for first-timers ──
+  function loadTips() {
+    try { return localStorage.getItem('hw_poker_tips') !== 'off'; } catch { return true; }
+  }
+
+  function buildHelp() {
+    help = document.createElement('div');
+    help.id = 'poker-help';
+    help.className = 'modal-backdrop';
+    help.setAttribute('role', 'dialog');
+    help.setAttribute('aria-modal', 'true');
+    help.setAttribute('aria-label', 'Poker rules');
+    help.innerHTML = `
+      <div class="modal">
+        <div class="segmented">
+          <button type="button" data-page="play">How to play</button>
+          <button type="button" data-page="ranks">Which hand wins</button>
+        </div>
+        <div class="poker-help-body">
+          <div data-body="play">
+            <p class="poker-goal"><strong>Win the pot</strong> by having the best hand at the end, or by getting everyone else to fold.</p>
+            <h4>How a hand goes</h4>
+            <ol class="poker-rounds">${ROUNDS.map(([at, name, text]) => `<li data-at="${at}"><strong>${name}</strong><em>You are here</em><span>${text}</span></li>`).join('')}</ol>
+            <h4>What you can do</h4>
+            <dl class="poker-moves">${MOVES.map(([name, text]) => `<dt>${name}</dt><dd>${text}</dd>`).join('')}</dl>
+            <h4>Good to know</h4>
+            <p><strong>Blinds</strong> are small bets two players must make before each hand, so there’s always something to win. They take turns: the wreath <b class="poker-dealer">D</b> marks the dealer, and the next two players pay.</p>
+            <label class="toggle-row"><span>Show tips on the table</span><input id="poker-tips-toggle" type="checkbox" /></label>
+          </div>
+          <div data-body="ranks">
+            <p>Best at the top. Your hand is the best five of your two cards and the five on the table.</p>
+            <ol class="poker-ranks">${HANDS.map(([name, cards]) => `<li><strong>${name}</strong><span>${cards.split(' ').map(c => `<b class="${/[♥♦]/.test(c) ? 'red' : ''}">${c}\uFE0E</b>`).join(' ')}</span></li>`).join('')}</ol>
+            <p>Same hand? The higher cards win. If it’s still a tie, you split the pot.</p>
+          </div>
+        </div>
+        <button id="poker-help-close" class="btn btn-pine btn-block" type="button">Got it</button>
+      </div>`;
+    document.body.appendChild(help);
+    const page = name => {
+      help.querySelectorAll('[data-page]').forEach(b => {
+        b.classList.toggle('active', b.dataset.page === name);
+        b.setAttribute('aria-pressed', String(b.dataset.page === name));
+      });
+      help.querySelectorAll('[data-body]').forEach(b => { b.hidden = b.dataset.body !== name; });
+      help.querySelector('.poker-help-body').scrollTop = 0;
+    };
+    page('play');
+    help.addEventListener('click', e => {
+      const tab = e.target.closest('[data-page]');
+      if (tab) page(tab.dataset.page);
+      else if (e.target === help || e.target.closest('#poker-help-close')) help.classList.remove('open');
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') help.classList.remove('open'); });
+    const toggle = help.querySelector('#poker-tips-toggle');
+    toggle.checked = tips;
+    toggle.addEventListener('change', () => {
+      tips = toggle.checked;
+      try { localStorage.setItem('hw_poker_tips', tips ? 'on' : 'off'); } catch {}
+      if (shown) renderMiddle(shown, shown);
+    });
+  }
+
+  function openHelp() {
+    updateHelp();
+    help.classList.add('open');
+  }
+
+  /** Marks where the game is and what I'm holding, also while the sheet is open. */
+  function updateHelp() {
+    const game = shown?.game;
+    const at = !game || game.stage === 'over' ? -1 : game.stage === 'result' ? 6 : game.board.length;
+    help.querySelectorAll('.poker-rounds li').forEach(li => li.classList.toggle('now', Number(li.dataset.at) === at));
+    const mine = at >= 0 && !hidden ? game.seats[shown.mySeat]?.cards || [] : [];
+    const cards = mine.length ? [...mine, ...game.board] : [];
+    const row = !cards.length ? -1 : RULES.describe(cards) === 'Royal flush' ? 0 : 9 - RULES.category(cards);
+    help.querySelectorAll('.poker-ranks li').forEach((li, i) => li.classList.toggle('mine', i === row));
+    help.querySelector('#poker-help-close').textContent = game?.legal ? 'It’s your turn: back to the table' : game && at >= 0 ? 'Back to the table' : 'Got it';
+  }
+
+  /** One line on what is going on, or what my choices mean. */
+  function tipFor(v) {
+    const { game } = v;
+    const me = game.seats[v.mySeat];
+    if (game.legal) {
+      const { call, canRaise } = game.legal;
+      if (!call) return `Nothing to match, so Check is free.${canRaise ? ` ${game.currentBet ? 'Raise' : 'Bet'} if you like your hand.` : ''}`;
+      return `Call to match the bet${canRaise ? ', Raise to make it bigger,' : ''} or Fold to sit this hand out.`;
+    }
+    if (me?.folded) return 'You folded. You’re back in when the next hand is dealt.';
+    return {
+      0: 'First round of betting. Three shared cards come next.',
+      3: 'The flop: three cards everyone can use. Two more to come.',
+      4: 'The turn: a fourth shared card. One more to come.',
+      5: 'The river: the last shared card. After these bets, best hand wins.'
+    }[game.board.length];
+  }
+
   // ── The frame, built once per game ──
   function build() {
     root.innerHTML = `
@@ -60,7 +176,7 @@
         <div class="poker-head">
           <h2>Texas Holly’em <span aria-hidden="true">🌿</span></h2>
           <div>
-            <button id="poker-ranks-btn" class="btn btn-ghost btn-sm" type="button">Hand ranks</button>
+            <button id="poker-help-btn" class="btn btn-outline btn-sm" type="button">Rules</button>
             <button id="poker-exit-btn" class="btn btn-ghost btn-sm" type="button">← Leave</button>
           </div>
         </div>
@@ -79,24 +195,15 @@
           <div class="poker-me"></div>
           <div class="poker-controls"></div>
         </div>
-      </div>
-      <div id="poker-ranks" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Hand ranks">
-        <div class="modal">
-          <h3>Hand Ranks</h3>
-          <p class="modal-sub">Best at the top. Your hand is the best five of your two cards and the five on the table.</p>
-          <ol class="poker-ranks">${HANDS.map(([name, cards]) => `<li><strong>${name}</strong><span>${cards.split(' ').map(c => `<b class="${/[♥♦]/.test(c) ? 'red' : ''}">${c}\uFE0E</b>`).join(' ')}</span></li>`).join('')}</ol>
-          <button class="btn btn-pine btn-block mt-2" type="button">Got it</button>
-        </div>
       </div>`;
     twoTaps($('#poker-exit-btn'), '← Leave', 'Tap again to leave', () => { reset(); onExitFn(); }, () => shown?.game.stage === 'over');
     twoTaps($('#poker-end-btn'), 'End game', 'Tap again to end', () => shown.onEnd());
-    const ranks = $('#poker-ranks');
-    $('#poker-ranks-btn').addEventListener('click', () => ranks.classList.add('open'));
-    ranks.addEventListener('click', e => { if (e.target === ranks || e.target.closest('button')) ranks.classList.remove('open'); });
+    $('#poker-help-btn').addEventListener('click', openHelp);
     $('.poker-me').addEventListener('click', e => {
       if (!e.target.closest('.poker-mine')) return;
       hidden = !hidden;
       renderMe(shown);
+      updateHelp();
     });
   }
 
@@ -129,6 +236,7 @@
     renderMiddle(v, before);
     renderMe(v);
     renderControls(v, before);
+    updateHelp();
 
     if (before && game.handNo > before.game.handNo && game.bb > before.game.bb) toastFn(`Blinds are up: ${num(game.sb)}/${num(game.bb)}`);
     if (game.stage === 'over' && before?.game.stage !== 'over') confettiFn();
@@ -187,7 +295,7 @@
       : '<i class="poker-card slot" aria-hidden="true"></i>')).join('');
     const news = $('.poker-news');
     const lines = done ? game.results.map((r, k, all) => resultText(v, r, k, all)) : game.open ? ['All in! Cards on the table.'] : [];
-    const html = lines.map(t => `<p>${esc(t)}</p>`).join('');
+    const html = lines.length || !tips ? lines.map(t => `<p>${esc(t)}</p>`).join('') : `<p class="poker-tip">${tipFor(v)}</p>`;
     if (news.innerHTML !== html) news.innerHTML = html;
   }
 
@@ -400,5 +508,5 @@
     if (RULES.autoStep(game, game.turn > 0 ? 'computer' : '', rng, game.seats[0].chips === 0)) showLocal();
   }
 
-  window.HW_POKER = { init, reset, syncMultiplayer, startSolo };
+  window.HW_POKER = { init, reset, syncMultiplayer, startSolo, openHelp };
 })();

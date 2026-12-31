@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hearth-and-word-v8';
+const CACHE_NAME = 'hearth-and-word-v9';
 const ASSETS = [
   '/',
   '/index.html',
