@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=12" />
+  <link rel="stylesheet" href="/styles.css?v=13" />
 </head>
 <body>
   <canvas id="confetti-canvas" aria-hidden="true"></canvas>
@@ -135,22 +135,23 @@
         <article class="game-card">
           <div class="game-card-top">
             <div class="game-icon brass" aria-hidden="true">🎲</div>
-            <span class="game-meta">Board Game · 1–6 Players</span>
+            <span class="game-meta">Board Game · 1–8 Players</span>
           </div>
           <h3>No Te Enojes</h3>
           <p>
-            “Don’t get mad!” The family classic: race your pieces home and try to stay friends.
+            “Don’t get mad!” Spanish parchís for the whole family: race your pieces home and try to stay friends.
           </p>
           <ol class="how-steps">
-            <li><span aria-hidden="true">🎲</span> Roll a 6 to bring a piece out</li>
-            <li><span aria-hidden="true">🏃</span> Race it once around the board</li>
-            <li><span aria-hidden="true">😤</span> Land on someone to send them back</li>
+            <li><span aria-hidden="true">🎲</span> Roll a 5 to bring a piece out</li>
+            <li><span aria-hidden="true">😤</span> Send someone back and count 20 more</li>
+            <li><span aria-hidden="true">🧱</span> Two pieces together block the way</li>
             <li><span aria-hidden="true">🏠</span> First with every piece home wins</li>
           </ol>
           <div class="game-card-actions">
             <button id="card-host-enojes-btn" class="btn btn-brass" type="button">Play Together</button>
             <button id="card-couch-enojes-btn" class="btn btn-outline" type="button">Share One Phone</button>
             <button id="card-solo-enojes-btn" class="btn btn-outline" type="button">Play vs. Computer</button>
+            <button id="card-help-enojes-btn" class="btn btn-ghost" type="button">See the Rules</button>
           </div>
         </article>
 
@@ -378,13 +379,6 @@
               <p id="enojes-length" class="muted mt-1"></p>
             </div>
             <div class="setting-group">
-              <label for="set-enojes-exit">Bring a Piece Out With</label>
-              <select id="set-enojes-exit" class="select">
-                <option value="6" selected>A 6 (and roll again)</option>
-                <option value="5">A 5 (and roll again)</option>
-              </select>
-            </div>
-            <div class="setting-group">
               <label for="set-enojes-bots">Computer Players</label>
               <select id="set-enojes-bots" class="select">
                 <option value="0" selected>None</option>
@@ -393,15 +387,18 @@
                 <option value="3">3</option>
                 <option value="4">4</option>
                 <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
               </select>
             </div>
             <ol class="how-steps">
-              <li><span aria-hidden="true">🎲</span> Roll your number to bring a piece out</li>
-              <li><span aria-hidden="true">🏃</span> Race it once around the board</li>
-              <li><span aria-hidden="true">😤</span> Land on someone to send them back</li>
+              <li><span aria-hidden="true">🎲</span> Roll a 5 to bring a piece out</li>
+              <li><span aria-hidden="true">😤</span> Send someone back and count 20 more</li>
+              <li><span aria-hidden="true">🧱</span> Two pieces together block the way</li>
               <li><span aria-hidden="true">🏠</span> First with every piece home wins</li>
             </ol>
-            <p class="muted">Six can play at once. Anyone else can watch and goes first next game.</p>
+            <button id="lobby-help-enojes-btn" class="btn btn-outline btn-block" type="button" style="margin-bottom:12px;">See all the rules</button>
+            <p class="muted">Eight can play at once. Anyone else can watch and goes first next game.</p>
           </div>
 
           <div id="settings-cats" style="display:none;">
