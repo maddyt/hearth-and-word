@@ -448,7 +448,7 @@ const ENOJES_PACE = Number(process.env.ENOJES_PACE) || 1; // tests speed the com
 /** Returns false when there aren't enough players, counting computer ones. */
 function startEnojes(room) {
   const present = room.players.filter(p => !isAway(p, 10000));
-  // Six seats: whoever sat out before goes first
+  // Eight seats: whoever sat out before goes first
   const people = [...present].sort((a, b) => (a.enojesGames || 0) - (b.enojesGames || 0)).slice(0, ENOJES.MAX_SEATS);
   const computers = ENOJES.COMPUTERS.slice(0, Math.min(room.settings.enojesBots, ENOJES.MAX_SEATS - people.length));
   if (people.length + computers.length < 2) return false;
@@ -461,7 +461,6 @@ function startEnojes(room) {
   room.enojes = {
     gameId: crypto.randomBytes(6).toString('hex'),
     game: ENOJES.newGame(seats, {
-      exit: room.settings.enojesExit,
       pieces: room.settings.enojesPieces,
       first: crypto.randomInt(seats.length)
     }),
@@ -1053,7 +1052,6 @@ const server = http.createServer(async (req, res) => {
           snowballs: true,
           drawTimer: 60,
           enojesPieces: 2,
-          enojesExit: 6,
           enojesBots: 0,
           catsRounds: 3,
           catsTimer: 90,
@@ -1193,7 +1191,6 @@ const server = http.createServer(async (req, res) => {
         if (body.snowballs !== undefined) room.settings.snowballs = !!body.snowballs;
         if (body.drawTimer !== undefined) room.settings.drawTimer = Math.max(0, Math.min(Number(body.drawTimer) || 0, 180));
         if (body.enojesPieces !== undefined) room.settings.enojesPieces = Number(body.enojesPieces) === 4 ? 4 : 2;
-        if (body.enojesExit !== undefined) room.settings.enojesExit = Number(body.enojesExit) === 5 ? 5 : 6;
         if (body.enojesBots !== undefined) room.settings.enojesBots = Math.max(0, Math.min(Math.floor(Number(body.enojesBots)) || 0, ENOJES.MAX_SEATS - 1));
         if (body.catsRounds !== undefined) room.settings.catsRounds = [1, 3, 5].includes(Number(body.catsRounds)) ? Number(body.catsRounds) : 3;
         if (body.catsTimer !== undefined) room.settings.catsTimer = [0, 60, 90, 120].includes(Number(body.catsTimer)) ? Number(body.catsTimer) : 90;

@@ -6,7 +6,7 @@
   const COLORS = ['#1E4D3B', '#B83B3A', '#C68B2C', '#3B6E9C', '#7D4F38', '#4F6D5A', '#9C4A68', '#52606D'];
 
   // Typical game length for 2 to 6 players, from simulated games at 4 seconds a roll
-  const ENOJES_MINUTES = { 2: [5, 7, 10, 15, 20], 4: [10, 20, 35, 55, 85] };
+  const ENOJES_MINUTES = { 2: [5, 6, 8, 11, 13, 15, 17], 4: [10, 13, 18, 27, 33, 40, 50] };
 
   let profile = loadProfile();
   let portalData = { familyWords: [], familyPrompts: [], leaderboard: [], gallery: [], dailyMeta: null, dailySolvers: [] };
@@ -494,7 +494,6 @@
     document.getElementById('set-elfle-snowballs').checked = !!rs.settings.snowballs;
     document.getElementById('set-draw-timer').value = String(rs.settings.drawTimer ?? 60);
     document.getElementById('set-enojes-pieces').value = String(rs.settings.enojesPieces);
-    document.getElementById('set-enojes-exit').value = String(rs.settings.enojesExit);
     document.getElementById('set-enojes-bots').value = String(rs.settings.enojesBots);
 
     document.getElementById('set-cats-rounds').value = String(rs.settings.catsRounds);
@@ -507,7 +506,7 @@
     document.getElementById('set-poker-bots').value = String(rs.settings.pokerBots);
 
     ['set-game-elfle', 'set-game-draw', 'set-game-enojes', 'set-game-cats', 'set-cats-rounds', 'set-cats-timer', 'set-game-grid', 'set-grid-rounds', 'set-grid-timer', 'set-grid-shared', 'set-game-poker', 'set-poker-every', 'set-poker-bots', 'set-elfle-rounds', 'set-elfle-snowballs', 'set-draw-timer',
-      'set-enojes-pieces', 'set-enojes-exit', 'set-enojes-bots'].forEach(id => {
+      'set-enojes-pieces', 'set-enojes-bots'].forEach(id => {
       document.getElementById(id).disabled = !isHost;
     });
     document.getElementById('lobby-start-btn').style.display = isHost ? '' : 'none';
@@ -515,7 +514,7 @@
     document.getElementById('lobby-host-note').textContent = isHost ? 'You’re the host — pick the game and press Start!' : 'The host is picking tonight’s game.';
     const startBtn = document.getElementById('lobby-start-btn');
     const seated = rs.players.filter(p => p.connected).length + ({ enojes: rs.settings.enojesBots, poker: rs.settings.pokerBots }[game] || 0);
-    const atTable = Math.min(Math.max(seated, 2), 6);
+    const atTable = Math.min(Math.max(seated, 2), 8);
     document.getElementById('enojes-length').textContent = `About ${ENOJES_MINUTES[rs.settings.enojesPieces][atTable - 2]} minutes with ${atTable} players.`;
     const needsFriend = game !== 'elfle' && seated < 2;
     startBtn.disabled = needsFriend;
@@ -674,6 +673,7 @@
       window.HW_POKER.startSolo(profile);
     });
     for (const id of ['card-help-poker-btn', 'lobby-help-poker-btn']) document.getElementById(id).addEventListener('click', window.HW_POKER.openHelp);
+    for (const id of ['card-help-enojes-btn', 'lobby-help-enojes-btn']) document.getElementById(id).addEventListener('click', window.HW_ENOJES.openHelp);
     document.getElementById('share-portal-btn').addEventListener('click', () => copyShareLink(null));
 
     // Couch modal
@@ -683,7 +683,7 @@
       const isDraw = game === 'draw';
       document.getElementById('couch-sub').textContent = isDraw
         ? 'Play Tinsel-strations on one device around the couch. Add everyone’s name (2–12 players), then pass the phone when it asks.'
-        : 'Play No Te Enojes with the phone in the middle of the table. Add everyone’s name (2–6 players).';
+        : 'Play No Te Enojes with the phone in the middle of the table. Add everyone’s name (2–8 players).';
       document.getElementById('couch-names-input').placeholder = isDraw ? 'Alex, Maya, Jordan, Sam, Riley, Mom, Dad, Aunt Sue' : 'Alex, Maya, Mom, Dad';
       document.getElementById('couch-draw-options').style.display = isDraw ? '' : 'none';
       document.getElementById('couch-enojes-options').style.display = isDraw ? 'none' : '';
@@ -697,7 +697,7 @@
       const names = raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean).slice(0, 12);
       if (names.length < 2) { toast('Add at least 2 player names!', 'error'); return; }
       if (couchGame === 'enojes') {
-        if (names.length > 6) { toast('Six players at most for this one!', 'error'); return; }
+        if (names.length > 8) { toast('Eight players at most for this one!', 'error'); return; }
         document.getElementById('modal-couch').classList.remove('open');
         showView('enojes');
         window.HW_ENOJES.startCouch(names, Number(document.getElementById('couch-pieces-select').value));
@@ -729,7 +729,6 @@
     document.getElementById('set-poker-every').addEventListener('change', e => updateRoomSetting({ pokerEvery: Number(e.target.value) }));
     document.getElementById('set-poker-bots').addEventListener('change', e => updateRoomSetting({ pokerBots: Number(e.target.value) }));
     document.getElementById('set-enojes-pieces').addEventListener('change', e => updateRoomSetting({ enojesPieces: Number(e.target.value) }));
-    document.getElementById('set-enojes-exit').addEventListener('change', e => updateRoomSetting({ enojesExit: Number(e.target.value) }));
     document.getElementById('set-enojes-bots').addEventListener('change', e => updateRoomSetting({ enojesBots: Number(e.target.value) }));
     document.getElementById('set-elfle-rounds').addEventListener('change', e => updateRoomSetting({ elfleRounds: Number(e.target.value) }));
     document.getElementById('set-elfle-snowballs').addEventListener('change', e => updateRoomSetting({ snowballs: e.target.checked }));

@@ -1,35 +1,52 @@
 /**
  * No Te Enojes: the rules, shared by the server (live rooms) and the browser (one-device games).
  *
- * House rules in force:
- *  - One die. The "out" number (6 by default, 5 as a room setting) brings a piece onto
- *    your start square and always earns another roll.
- *  - With nothing on the board that could move, you get three tries at the out number.
- *  - Landing on someone sends them back to base. You can't land on your own piece.
- *  - Home squares need an exact roll. First to bring every piece home wins.
+ * Spanish parchís rules, with one die:
+ *  - A 5 must bring a piece out onto your start square, if it can.
+ *  - A 6 rolls again, and counts as 7 once all your pieces are out. On a third 6 in a row
+ *    the piece you moved last goes back to casa, unless it's already in its home lane.
+ *  - Landing on someone sends them back and counts 20 more with any piece. Getting a piece
+ *    home counts 10 more. A count nobody can use is lost.
+ *  - Nobody is captured on a safe square (seguro), except a rival sitting on your start
+ *    square when it's full and you bring a piece out.
+ *  - A square holds two pieces. Two of one color are a barrier (barrera) that nobody passes,
+ *    and a 6 makes its owner open it.
+ *  - Home needs an exact count. First to bring every piece home wins.
+ * House rule: with every piece in casa (or home), you get three tries at the 5.
  *
- * Up to four play on a four-armed board with a loop of 40; five or six get a six-armed one
- * with a loop of 42, so a full table doesn't take all night.
+ * Up to four play on the cross-shaped board with a loop of 40; five to eight get a tall
+ * board with a loop of 48, which fits a phone held upright.
  *
- * A piece's position: -1 in base, 0 to loop-1 on the loop counted from its own start,
- * then four home squares from game.loop up.
+ * A piece's position: -1 in casa, 0 to loop-1 on the loop counted from its own start, three
+ * squares of home lane from game.loop up, then home itself at game.loop + 3.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.HW_ENOJES_RULES = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
-  const MAX_SEATS = 6;
-  const HOP_MS = 150; // one square of a piece's walk on screen
-  // Two players sit across from each other
-  const SLOTS = { 1: [0], 2: [0, 2], 3: [0, 1, 2], 4: [0, 1, 2, 3], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5] };
+  const MAX_SEATS = 8;
+  const EXIT = 5;
+  const CAPTURE_BONUS = 20;
+  const HOME_BONUS = 10;
+  const LANE = 3; // squares between the loop and home
 
-  const SPARE_EMOJI = ['🎄', '🎁', '⛄', '🦌', '🔔', '🍪', '🧣', '☕'];
+  // On the tall board the seats at the very top and bottom fill up last
+  const SLOTS = {
+    1: [0], 2: [0, 2], 3: [0, 1, 2], 4: [0, 1, 2, 3],
+    5: [1, 2, 3, 5, 7], 6: [1, 2, 3, 5, 6, 7], 7: [0, 1, 2, 3, 5, 6, 7], 8: [0, 1, 2, 3, 4, 5, 6, 7]
+  };
+  // Safe squares, counted from each start square
+  const SAFE = { 4: [0, 7], 8: [0] };
+
+  const SPARE_EMOJI = ['🎄', '🎁', '⛄', '🔔', '🍪', '🧣', '☕', '🦌', '🌟', '🍊'];
   const COMPUTERS = [
-    { name: 'Dasher', emoji: '🦌' },
-    { name: 'Frosty', emoji: '⛄' },
-    { name: 'Jingle', emoji: '🔔' },
-    { name: 'Biscuit', emoji: '🍪' },
-    { name: 'Cocoa', emoji: '☕' }
+    { name: 'Paco', emoji: '🎸' },
+    { name: 'Lola', emoji: '💃' },
+    { name: 'Pepe', emoji: '🥘' },
+    { name: 'Carmen', emoji: '🌹' },
+    { name: 'Nacho', emoji: '🐂' },
+    { name: 'Rocío', emoji: '🍇' },
+    { name: 'Curro', emoji: '🫒' }
   ].map(c => ({ ...c, id: `computer-${c.name}`, bot: true }));
 
   /** Loop square (shared by everyone) under a piece, or -1 in base and at home. */
@@ -47,53 +64,77 @@
     });
   }
 
-  function newGame(players, { exit = 6, pieces = 4, first = 0 } = {}) {
+  function newGame(players, { pieces = 4, first = 0 } = {}) {
     const slots = SLOTS[players.length];
     const emoji = distinctEmoji(players);
-    const arms = players.length > 4 ? 6 : 4;
-    const game = {
+    const arms = players.length > 4 ? 8 : 4;
+    return {
       arms,
-      loop: arms === 6 ? 42 : 40,
-      exit,
+      loop: arms === 8 ? 48 : 40,
       pieces,
       seats: players.map((p, i) => ({ ...p, emoji: emoji[i], slot: slots[i], pos: Array(pieces).fill(-1) })),
       turn: first,
       turnSeq: 1, // changes whenever someone new, or the same person again, is due to act
       stage: 'roll', // 'roll' | 'move' | 'over'
       die: null,
-      tries: 1,
+      steps: null, // what is being counted: the die, 7 for a 6 with everyone out, or a bonus
+      bonus: false, // counting 20 or 10 after a move, not a roll
+      sixes: 0, // in a row, this turn
+      lastToken: null, // the piece moved last this turn
+      tries: 3,
       moves: [],
       lastRoll: null,
       lastMove: null,
       winner: null
     };
-    game.tries = triesFor(game);
-    return game;
   }
 
-  function target(game, token, die) {
+  const goal = game => game.loop + LANE;
+  const isSafe = (game, sq) => SAFE[game.arms].includes(sq % (game.loop / game.arms));
+
+  /** Everyone's pieces on a loop square. */
+  function piecesOn(game, sq) {
+    const found = [];
+    if (sq >= 0) game.seats.forEach((s, seat) => s.pos.forEach((p, token) => { if (square(game, s.slot, p) === sq) found.push({ seat, token }); }));
+    return found;
+  }
+
+  const isBarrier = on => on.length === 2 && on[0].seat === on[1].seat;
+
+  /** Where a piece would end up, or null if it can't go. */
+  function target(game, token, steps) {
     const seat = game.seats[game.turn];
     const from = seat.pos[token];
-    const to = from === -1 ? (die === game.exit ? 0 : null) : from + die;
-    if (to === null || to > game.loop + 3) return null;
-    return seat.pos.includes(to) ? null : to;
+    if (from === -1) {
+      if (steps !== EXIT) return null;
+      const on = piecesOn(game, square(game, seat.slot, 0));
+      return on.length < 2 || on.some(o => o.seat !== game.turn) ? 0 : null;
+    }
+    const to = from + steps;
+    if (to > goal(game)) return null;
+    for (let p = from + 1; p <= to && p < game.loop; p++) {
+      const on = piecesOn(game, square(game, seat.slot, p));
+      if (isBarrier(on) || (p === to && on.length === 2)) return null;
+    }
+    return to;
   }
 
-  /** Pieces that may move. Pieces waiting in base are interchangeable, so only one is listed. */
-  function legalMoves(game, die) {
-    const { pos } = game.seats[game.turn];
-    return pos.map((_, i) => i).filter(i =>
-      target(game, i, die) !== null && (pos[i] !== -1 || pos.indexOf(-1) === i));
+  /** Pieces that may move. Pieces on the same spot are interchangeable, so only one is listed. */
+  function legalMoves(game) {
+    const { pos, slot } = game.seats[game.turn];
+    const moves = pos.map((_, i) => i).filter(i => pos.indexOf(pos[i]) === i && target(game, i, game.steps) !== null);
+    if (game.bonus) return moves;
+    if (game.die === EXIT && moves.some(i => pos[i] === -1)) return moves.filter(i => pos[i] === -1);
+    if (game.die === 6) {
+      const opening = moves.filter(i => isBarrier(piecesOn(game, square(game, slot, pos[i]))));
+      if (opening.length) return opening;
+    }
+    return moves;
   }
 
-  function triesFor(game) {
-    if (!game.seats[game.turn].pos.includes(-1)) return 1;
-    for (let d = 1; d <= 6; d++) if (d !== game.exit && legalMoves(game, d).length) return 1;
-    return 3;
-  }
-
-  function awaitRoll(game, tries) {
+  function awaitRoll(game, tries = 1) {
     game.stage = 'roll';
+    game.bonus = false;
     game.moves = [];
     game.tries = tries;
     game.turnSeq += 1;
@@ -102,17 +143,29 @@
   function roll(game, value) {
     if (game.stage !== 'roll') return false;
     game.die = value;
-    game.moves = legalMoves(game, value);
+    game.sixes = value === 6 ? game.sixes + 1 : 0;
+    game.steps = value === 6 && !game.seats[game.turn].pos.includes(-1) ? 7 : value;
+    game.moves = game.sixes === 3 ? [] : legalMoves(game);
     game.stage = 'move';
     game.turnSeq += 1;
     game.lastRoll = { seat: game.turn, value, seq: (game.lastRoll?.seq || 0) + 1 };
     return true;
   }
 
+  /** The piece a third 6 sends back to casa, or -1. */
+  function punished(game) {
+    if (game.sixes !== 3 || game.lastToken === null) return -1;
+    const pos = game.seats[game.turn].pos[game.lastToken];
+    return pos >= 0 && pos < game.loop ? game.lastToken : -1;
+  }
+
   /** Nothing can move: another try if there is one, otherwise the next player. */
   function pass(game) {
     if (game.stage !== 'move' || game.moves.length) return false;
-    if (game.die === game.exit) awaitRoll(game, 1);
+    const back = punished(game);
+    if (back >= 0) game.seats[game.turn].pos[back] = -1;
+    if (game.sixes === 3) nextTurn(game);
+    else if (game.die === 6) awaitRoll(game, game.tries);
     else if (game.tries > 1) awaitRoll(game, game.tries - 1);
     else nextTurn(game);
     return true;
@@ -120,43 +173,56 @@
 
   function nextTurn(game) {
     game.turn = (game.turn + 1) % game.seats.length;
-    awaitRoll(game, triesFor(game));
+    game.sixes = 0;
+    game.lastToken = null;
+    const { pos } = game.seats[game.turn];
+    awaitRoll(game, pos.every(p => p === -1 || p === goal(game)) ? 3 : 1);
   }
 
-  function victimAt(game, to) {
-    const me = game.seats[game.turn];
-    const sq = square(game, me.slot, to);
-    if (sq === -1) return null;
-    for (let s = 0; s < game.seats.length; s++) {
-      if (s === game.turn) continue;
-      const token = game.seats[s].pos.findIndex(p => square(game, game.seats[s].slot, p) === sq);
-      if (token >= 0) return { seat: s, token };
-    }
-    return null;
+  function victimAt(game, token, to) {
+    const sq = square(game, game.seats[game.turn].slot, to);
+    const on = piecesOn(game, sq);
+    const leaving = game.seats[game.turn].pos[token] === -1;
+    if (isSafe(game, sq) && !(leaving && on.length === 2)) return null;
+    return on.find(o => o.seat !== game.turn) || null;
   }
 
   function move(game, token) {
     if (game.stage !== 'move' || !game.moves.includes(token)) return false;
     const seat = game.seats[game.turn];
     const from = seat.pos[token];
-    const to = target(game, token, game.die);
-    const captured = victimAt(game, to);
+    const to = target(game, token, game.steps);
+    const captured = victimAt(game, token, to);
     if (captured) game.seats[captured.seat].pos[captured.token] = -1;
     seat.pos[token] = to;
+    game.lastToken = token;
     game.lastMove = { seat: game.turn, token, from, to, captured, seq: (game.lastMove?.seq || 0) + 1 };
-    if (seat.pos.every(p => p >= game.loop)) {
+    if (seat.pos.every(p => p === goal(game))) {
       game.winner = game.turn;
       game.stage = 'over';
       game.moves = [];
       game.turnSeq += 1;
-    } else if (game.die === game.exit) {
-      awaitRoll(game, 1);
-    } else {
-      nextTurn(game);
+    } else if (!startBonus(game, captured ? CAPTURE_BONUS : to === goal(game) ? HOME_BONUS : 0)) {
+      if (game.die === 6) awaitRoll(game);
+      else nextTurn(game);
     }
     game.lastMove.turnSeq = game.turnSeq;
     return true;
   }
+
+  /** Counts 20 or 10 more, if any piece can use it. */
+  function startBonus(game, steps) {
+    if (!steps) return false;
+    game.bonus = true;
+    game.steps = steps;
+    game.moves = legalMoves(game);
+    if (!game.moves.length) return false;
+    game.turnSeq += 1;
+    return true;
+  }
+
+  /** How long one square of a piece's walk takes on screen; long counts go faster. */
+  const hopMs = ({ from, to }) => Math.min(150, 1400 / Math.max(1, to - from));
 
   /**
    * What happens next without anyone tapping, or null when it's up to a person.
@@ -164,15 +230,12 @@
    */
   function autoStep(game, auto) {
     if (game.stage === 'over') return null;
-    if (game.stage === 'roll') {
-      if (!auto) return null;
-      const m = game.lastMove;
-      const watching = m && m.turnSeq === game.turnSeq ? (m.to - Math.max(m.from, 0) + 1) * HOP_MS + (m.captured ? 700 : 0) : 0;
-      return { type: 'roll', delay: 700 + watching };
-    }
-    if (!game.moves.length) return { type: 'pass', delay: 1700 };
-    if (game.moves.length === 1) return { type: 'move', token: game.moves[0], delay: 1100 };
-    return auto ? { type: 'move', token: chooseMove(game), delay: 1300 } : null;
+    const m = game.lastMove;
+    const watching = m && m.turnSeq === game.turnSeq ? (m.to - m.from) * hopMs(m) + (m.captured ? 700 : 0) : 0;
+    if (game.stage === 'roll') return auto ? { type: 'roll', delay: 700 + watching } : null;
+    if (!game.moves.length) return { type: 'pass', delay: game.sixes === 3 ? 2600 : 1700 };
+    if (game.moves.length === 1) return { type: 'move', token: game.moves[0], delay: 1100 + watching };
+    return auto ? { type: 'move', token: chooseMove(game), delay: 1300 + watching } : null;
   }
 
   function runStep(game, step, die) {
@@ -183,34 +246,35 @@
 
   /** How many opposing pieces could hit this loop square with one roll. */
   function threats(game, sq) {
+    if (isSafe(game, sq)) return 0;
     let n = 0;
     game.seats.forEach((s, i) => {
       if (i === game.turn) return;
       s.pos.forEach(p => {
         if (p < 0 || p >= game.loop) return;
         const gap = (sq - square(game, s.slot, p) + game.loop) % game.loop;
-        if (gap >= 1 && gap <= 6 && p + gap < game.loop) n += 1;
+        if (gap >= 1 && gap <= 7 && p + gap < game.loop) n += 1;
       });
     });
     return n;
   }
 
-  /** The computer's pick: capture, get home, get out, dodge danger, then run the leader. */
+  /** The computer's pick: capture, get home, form barriers, dodge danger, then run the leader. */
   function chooseMove(game) {
     const seat = game.seats[game.turn];
     let best = game.moves[0];
     let bestScore = -Infinity;
     for (const token of game.moves) {
       const from = seat.pos[token];
-      const to = target(game, token, game.die);
-      const victim = victimAt(game, to);
+      const to = target(game, token, game.steps);
+      const victim = victimAt(game, token, to);
+      const paired = p => seat.pos.some((q, i) => i !== token && q === p); // in a barrier nobody can hit it
       let score = from / 10;
-      if (victim) score += 40 + game.seats[victim.seat].pos[victim.token];
-      if (from === -1) score += 35;
-      if (from === 0 && seat.pos.includes(-1)) score += 12; // free the start square
-      if (to >= game.loop) score += from < game.loop ? 30 : 2;
-      if (from >= 0 && from < game.loop) score += threats(game, square(game, seat.slot, from)) * 8;
-      if (to < game.loop) score -= threats(game, square(game, seat.slot, to)) * 8;
+      if (victim) score += 60 + game.seats[victim.seat].pos[victim.token];
+      if (to === goal(game)) score += 45;
+      else if (to >= game.loop) score += from < game.loop ? 30 : 2;
+      if (from >= 0 && from < game.loop && !paired(from)) score += threats(game, square(game, seat.slot, from)) * 8;
+      if (to < game.loop) score += paired(to) ? 10 : -threats(game, square(game, seat.slot, to)) * 8;
       if (score > bestScore) { bestScore = score; best = token; }
     }
     return best;
@@ -218,12 +282,12 @@
 
   /** Seats from first to last: the winner, then by how far everyone got. */
   function standings(game) {
-    const home = s => s.pos.filter(p => p >= game.loop).length;
+    const home = s => s.pos.filter(p => p === goal(game)).length;
     const steps = s => s.pos.reduce((sum, p) => sum + p + 1, 0);
     return game.seats
       .map((s, i) => ({ seat: i, home: home(s), steps: steps(s) }))
       .sort((a, b) => (b.seat === game.winner) - (a.seat === game.winner) || b.home - a.home || b.steps - a.steps);
   }
 
-  return { MAX_SEATS, HOP_MS, COMPUTERS, square, newGame, roll, pass, move, chooseMove, autoStep, runStep, standings };
+  return { MAX_SEATS, COMPUTERS, hopMs, goal, square, isSafe, piecesOn, isBarrier, punished, newGame, roll, pass, move, chooseMove, autoStep, runStep, standings };
 });
