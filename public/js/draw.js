@@ -14,7 +14,17 @@
     ['#D97B4A', 'Orange'],
     ['#FFFFFF', 'White']
   ];
-  const ERASER = '#FFFFFF'; // same as white ink: the paper is white
+  const BLACK = INKS[0][0];
+  const WHITE = '#FFFFFF';
+  const ERASER = 'eraser'; // draws in whatever color the paper is, even if that changes later
+  const PAPERS = [
+    [WHITE, 'White'],
+    ['#BFDDF0', 'Sky blue'],
+    ['#DDBF94', 'Gingerbread'],
+    ['#7C2328', 'Berry red', true],
+    ['#163B2D', 'Pine green', true],
+    ['#16233F', 'Night blue', true] // true: dark, so black ink would hardly show
+  ];
   const BRUSH_SIZES = [[4, 'Thin'], [9, 'Medium'], [18, 'Thick']];
   const REACTIONS = ['😂', '🎄', '🤯', '🎨', '❤️'];
   const CANVAS_W = 640;
@@ -31,7 +41,8 @@
   // Drawing canvas state
   let canvasCtx = null;
   let strokes = [];
-  let brushColor = INKS[0][0];
+  let paperColor = WHITE;
+  let brushColor = BLACK;
   let brushSize = BRUSH_SIZES[1][0];
   let timerInterval = null;
   let skipTimeout = null;
@@ -519,9 +530,11 @@
   }
 
   function renderDrawStep(root, opts) {
-    brushColor = INKS[0][0];
+    brushColor = BLACK;
     brushSize = BRUSH_SIZES[1][0];
-    strokes = loadSketch(opts.sketchKey);
+    const kept = loadSketch(opts.sketchKey);
+    strokes = kept.strokes;
+    paperColor = kept.paper;
     inkVersion = strokes.length ? 1 : 0;
     const timed = opts.remainingMs !== null && opts.remainingMs !== undefined;
     const endsAt = timed ? Date.now() + opts.remainingMs : null;
@@ -547,10 +560,15 @@
             ${INKS.map(([col, name], i) => `<button type="button" class="swatch${i === 0 ? ' active' : ''}" data-ink="${col}" style="background:${col}" aria-label="${name}"></button>`).join('')}
             <button type="button" class="swatch eraser" data-ink="${ERASER}">Eraser</button>
           </div>
+          <div class="swatches papers" id="draw-papers" hidden>
+            <span class="papers-label">Paper</span>
+            ${PAPERS.map(([col, name]) => `<button type="button" class="swatch paper" data-paper="${col}" style="background:${col}" aria-label="${name} paper"></button>`).join('')}
+          </div>
           <div class="brush-sizes" id="draw-sizes">
             ${BRUSH_SIZES.map(([sz, name], i) => `<button type="button" class="size-btn${i === 1 ? ' active' : ''}" data-size="${sz}" aria-label="${name} brush"><span class="size-dot" style="width:${sz + 3}px; height:${sz + 3}px;"></span></button>`).join('')}
           </div>
           <div class="tool-actions">
+            <button id="draw-paper-btn" class="btn btn-outline btn-sm" type="button" aria-expanded="false"><span class="paper-chip"></span>Paper</button>
             <button id="draw-undo-btn" class="btn btn-outline btn-sm" type="button">Undo</button>
             <button id="draw-clear-btn" class="btn btn-outline btn-sm" type="button">Clear</button>
           </div>
@@ -571,6 +589,37 @@
     };
     pickOne('#draw-swatches', '.swatch', b => { brushColor = b.dataset.ink; });
     pickOne('#draw-sizes', '.size-btn', b => { brushSize = Number(b.dataset.size); });
+
+    // Paper colors take the place of the inks while picking, so the canvas keeps its size
+    const inkRow = root.querySelector('#draw-swatches');
+    const paperRow = root.querySelector('#draw-papers');
+    const paperBtn = root.querySelector('#draw-paper-btn');
+    const showPapers = open => {
+      inkRow.hidden = open;
+      paperRow.hidden = !open;
+      paperBtn.setAttribute('aria-expanded', String(open));
+    };
+    const markPaper = () => {
+      paperBtn.querySelector('.paper-chip').style.background = paperColor;
+      paperRow.querySelectorAll('.paper').forEach(b => b.classList.toggle('active', b.dataset.paper === paperColor));
+    };
+    // Swap to an ink that shows up on this paper
+    const matchInk = () => {
+      const dark = PAPERS.find(([col]) => col === paperColor)?.[2];
+      const better = dark && brushColor === BLACK ? WHITE : paperColor === WHITE && brushColor === WHITE ? BLACK : null;
+      if (better) inkRow.querySelector(`[data-ink="${better}"]`).click();
+    };
+    markPaper();
+    matchInk();
+    paperBtn.addEventListener('click', () => showPapers(paperRow.hidden));
+    paperRow.querySelectorAll('.paper').forEach(btn => btn.addEventListener('click', () => {
+      paperColor = btn.dataset.paper;
+      inkVersion += 1;
+      redraw();
+      markPaper();
+      showPapers(false);
+      matchInk();
+    }));
 
     root.querySelector('#draw-undo-btn').addEventListener('click', () => { strokes.pop(); inkVersion += 1; redraw(); });
     root.querySelector('#draw-clear-btn').addEventListener('click', () => {
@@ -777,14 +826,14 @@
       const pt = getPos(e);
       strokes.push({ color: brushColor, size: brushSize, pts: [pt] });
       inkVersion += 1;
-      drawLine(pt, pt, brushColor, brushSize);
+      drawLine(pt, pt, inkOf(strokes[strokes.length - 1]), brushSize);
     });
     canvas.addEventListener('pointermove', e => {
       const stroke = strokes[strokes.length - 1];
       if (e.pointerId !== penId || !stroke || !stroke.pts) return;
       e.preventDefault();
       const pt = getPos(e);
-      drawLine(stroke.pts[stroke.pts.length - 1], pt, stroke.color, stroke.size);
+      drawLine(stroke.pts[stroke.pts.length - 1], pt, inkOf(stroke), stroke.size);
       stroke.pts.push(pt);
       inkVersion += 1;
     });
@@ -806,27 +855,31 @@
     return strokes.slice(strokes.map(s => !!s.clear).lastIndexOf(true) + 1);
   }
 
+  function inkOf(stroke) {
+    return stroke.color === ERASER ? paperColor : stroke.color;
+  }
+
   function hasInk() {
-    return visibleStrokes().some(s => s.color !== ERASER);
+    return visibleStrokes().some(s => inkOf(s) !== paperColor);
   }
 
   function redraw() {
-    canvasCtx.fillStyle = '#FFFFFF';
+    canvasCtx.fillStyle = paperColor;
     canvasCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    visibleStrokes().forEach(s => s.pts.forEach((pt, i) => drawLine(s.pts[Math.max(0, i - 1)], pt, s.color, s.size)));
+    visibleStrokes().forEach(s => s.pts.forEach((pt, i) => drawLine(s.pts[Math.max(0, i - 1)], pt, inkOf(s), s.size)));
   }
 
   /** The sketch also stays in this tab, so a reloaded page picks up where it left off. */
   function keepSketch(key) {
-    try { sessionStorage.setItem('hw_sketch', JSON.stringify({ key, strokes })); } catch {}
+    try { sessionStorage.setItem('hw_sketch', JSON.stringify({ key, strokes, paper: paperColor })); } catch {}
   }
 
   function loadSketch(key) {
     try {
       const kept = JSON.parse(sessionStorage.getItem('hw_sketch'));
-      if (key && kept.key === key) return kept.strokes;
+      if (key && kept.key === key) return { strokes: kept.strokes, paper: kept.paper || WHITE };
     } catch {}
-    return [];
+    return { strokes: [], paper: WHITE };
   }
 
   function exportDrawing() {

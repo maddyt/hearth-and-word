@@ -1046,6 +1046,10 @@ img { max-width: 100%; display: block; }
 .toolbar .swatch[aria-label="White"] { border-color: var(--border-strong); }
 .toolbar .swatch.eraser { width: auto; border-radius: var(--r-full); padding: 0 12px; color: var(--ink); font-size: 0.8rem; font-weight: 600; }
 .toolbar .swatch.active { transform: none; }
+.toolbar .swatches[hidden] { display: none; }
+.papers-label { font-size: 0.8rem; font-weight: 600; margin-right: 4px; }
+.toolbar .swatch.paper { border-radius: 8px; border-color: var(--border-strong); }
+.paper-chip { width: 16px; height: 16px; flex: none; border-radius: 4px; border: 1.5px solid var(--border-strong); margin-right: 6px; display: inline-block; vertical-align: -3px; }
 .toolbar .size-btn { width: 40px; height: 40px; }
 .toolbar .btn { min-height: 40px; }
 .draw-stage { display: flex; flex-direction: column; gap: 10px; }
@@ -1470,6 +1474,9 @@ img { max-width: 100%; display: block; }
   .draw-stage .prompt-banner.long strong { font-size: 0.95rem; }
   .draw-stage .toolbar { padding: 8px 10px; gap: 8px; }
   .draw-stage .swatches { width: 100%; flex-wrap: nowrap; justify-content: space-between; gap: 4px; }
+  .draw-stage .papers { justify-content: flex-start; gap: 10px; }
+  .draw-stage .toolbar .tool-actions .btn { padding-left: 9px; padding-right: 9px; }
+  .draw-stage .brush-sizes, .draw-stage .tool-actions { gap: 4px; }
   /* Inks shrink together so the whole row fits any phone */
   .draw-stage .swatch:not(.eraser) { flex: 0 1 34px; width: auto; min-width: 0; height: auto; aspect-ratio: 1; }
 }
