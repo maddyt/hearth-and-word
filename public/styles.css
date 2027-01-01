@@ -1601,7 +1601,7 @@ img { max-width: 100%; display: block; }
 #enojes-help { padding: calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom)); }
 #enojes-help .modal { display: flex; flex-direction: column; gap: 10px; max-height: 100%; padding: 16px; overflow: hidden; }
 #enojes-help .modal > * { flex: none; margin: 0; }
-#enojes-help dl { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; font-size: 0.92rem; line-height: 1.4; }
+#enojes-help .modal > dl { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; font-size: 0.92rem; line-height: 1.4; }
 #enojes-help dl > div { padding: 8px 0; border-top: 1px solid var(--border); }
 #enojes-help dt { display: flex; align-items: center; gap: 8px; font-weight: 700; }
 #enojes-help dt b { flex: none; min-width: 42px; padding: 2px 6px; border-radius: 7px; background: #2459A6; color: #fff; text-align: center; }
