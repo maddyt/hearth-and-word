@@ -14,7 +14,17 @@
     ['#D97B4A', 'Orange'],
     ['#FFFFFF', 'White']
   ];
-  const ERASER = '#FFFFFF'; // same as white ink: the paper is white
+  const BLACK = INKS[0][0];
+  const WHITE = '#FFFFFF';
+  const ERASER = 'eraser'; // draws in whatever color the paper is, even if that changes later
+  const PAPERS = [
+    [WHITE, 'White'],
+    ['#BFDDF0', 'Sky blue'],
+    ['#DDBF94', 'Gingerbread'],
+    ['#7C2328', 'Berry red', true],
+    ['#163B2D', 'Pine green', true],
+    ['#16233F', 'Night blue', true] // true: dark, so black ink would hardly show
+  ];
   const BRUSH_SIZES = [[4, 'Thin'], [9, 'Medium'], [18, 'Thick']];
   const REACTIONS = ['😂', '🎄', '🤯', '🎨', '❤️'];
   const CANVAS_W = 640;
@@ -31,11 +41,17 @@
   // Drawing canvas state
   let canvasCtx = null;
   let strokes = [];
-  let brushColor = INKS[0][0];
+  let paperColor = WHITE;
+  let brushColor = BLACK;
   let brushSize = BRUSH_SIZES[1][0];
   let timerInterval = null;
   let skipTimeout = null;
   let saveDraft = null;
+  let draftInterval = null;
+  let retryTimeout = null;
+  let inkVersion = 0; // goes up with every change to the sketch
+  const DRAFT_EVERY_MS = 1500;
+  const DRAFT_STUCK_MS = 5000; // stop waiting for a save that hangs on bad wifi
 
   // Live room: which step is on screen
   let lastMpKey = null;
@@ -53,13 +69,15 @@
     refreshPortalFn = opts.refreshPortal;
     // Phone locked or app switched mid-sketch: keep what's drawn so far
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && saveDraft && strokes.length) saveDraft(exportDrawing());
+      if (document.hidden && saveDraft) saveDraft();
     });
   }
 
   function clearTimer() {
     clearInterval(timerInterval);
     clearTimeout(skipTimeout);
+    clearInterval(draftInterval);
+    clearTimeout(retryTimeout);
     timerInterval = null;
     saveDraft = null;
   }
@@ -429,7 +447,8 @@
         promptText: dr.prevEntry ? dr.prevEntry.content : 'Anything festive!',
         remainingMs: dr.remainingMs,
         onSubmit,
-        onDraft: content => post('draw/submit', { step: dr.step, content, draft: true }).catch(() => {}),
+        sketchKey: `${stepKey}-${myPlayerId}`,
+        onDraft: content => post('draw/submit', { step: dr.step, content, draft: true, savedAt: Date.now() }),
         onExit: exitDraw
       });
     } else {
@@ -440,10 +459,14 @@
   // ═══════════════════════════════════════════════════════════════════════════
   // STEP RENDERERS
   // ═══════════════════════════════════════════════════════════════════════════
-  /** Runs a submit once; if sending fails, the player keeps their work and can tap again. */
-  function submitOnce(btn, send) {
+  /**
+   * Runs a submit once; if sending fails, the player keeps their work and can tap again.
+   * While shouldRetry() says so, it first tries again by itself a few times.
+   */
+  function submitOnce(btn, send, shouldRetry = () => false) {
     let busy = false;
-    return async content => {
+    let retriesLeft = 8;
+    return async function submit(content) {
       if (busy) return;
       busy = true;
       btn.disabled = true;
@@ -451,6 +474,12 @@
         await send(content);
       } catch (err) {
         busy = false;
+        if (shouldRetry() && retriesLeft > 0) {
+          retriesLeft -= 1;
+          btn.textContent = 'Sending again…';
+          retryTimeout = setTimeout(() => submit(content), 1000);
+          return;
+        }
         btn.disabled = false;
         btn.textContent = 'Try sending again';
         toastFn(`That didn’t send (${err.message}). Tap to try again.`, 'error');
@@ -501,9 +530,12 @@
   }
 
   function renderDrawStep(root, opts) {
-    brushColor = INKS[0][0];
+    brushColor = BLACK;
     brushSize = BRUSH_SIZES[1][0];
-    strokes = [];
+    const kept = loadSketch(opts.sketchKey);
+    strokes = kept.strokes;
+    paperColor = kept.paper;
+    inkVersion = strokes.length ? 1 : 0;
     const timed = opts.remainingMs !== null && opts.remainingMs !== undefined;
     const endsAt = timed ? Date.now() + opts.remainingMs : null;
 
@@ -528,10 +560,15 @@
             ${INKS.map(([col, name], i) => `<button type="button" class="swatch${i === 0 ? ' active' : ''}" data-ink="${col}" style="background:${col}" aria-label="${name}"></button>`).join('')}
             <button type="button" class="swatch eraser" data-ink="${ERASER}">Eraser</button>
           </div>
+          <div class="swatches papers" id="draw-papers" hidden>
+            <span class="papers-label">Paper</span>
+            ${PAPERS.map(([col, name]) => `<button type="button" class="swatch paper" data-paper="${col}" style="background:${col}" aria-label="${name} paper"></button>`).join('')}
+          </div>
           <div class="brush-sizes" id="draw-sizes">
             ${BRUSH_SIZES.map(([sz, name], i) => `<button type="button" class="size-btn${i === 1 ? ' active' : ''}" data-size="${sz}" aria-label="${name} brush"><span class="size-dot" style="width:${sz + 3}px; height:${sz + 3}px;"></span></button>`).join('')}
           </div>
           <div class="tool-actions">
+            <button id="draw-paper-btn" class="btn btn-outline btn-sm" type="button" aria-expanded="false"><span class="paper-chip"></span>Paper</button>
             <button id="draw-undo-btn" class="btn btn-outline btn-sm" type="button">Undo</button>
             <button id="draw-clear-btn" class="btn btn-outline btn-sm" type="button">Clear</button>
           </div>
@@ -553,14 +590,45 @@
     pickOne('#draw-swatches', '.swatch', b => { brushColor = b.dataset.ink; });
     pickOne('#draw-sizes', '.size-btn', b => { brushSize = Number(b.dataset.size); });
 
-    root.querySelector('#draw-undo-btn').addEventListener('click', () => { strokes.pop(); redraw(); });
+    // Paper colors take the place of the inks while picking, so the canvas keeps its size
+    const inkRow = root.querySelector('#draw-swatches');
+    const paperRow = root.querySelector('#draw-papers');
+    const paperBtn = root.querySelector('#draw-paper-btn');
+    const showPapers = open => {
+      inkRow.hidden = open;
+      paperRow.hidden = !open;
+      paperBtn.setAttribute('aria-expanded', String(open));
+    };
+    const markPaper = () => {
+      paperBtn.querySelector('.paper-chip').style.background = paperColor;
+      paperRow.querySelectorAll('.paper').forEach(b => b.classList.toggle('active', b.dataset.paper === paperColor));
+    };
+    // Swap to an ink that shows up on this paper
+    const matchInk = () => {
+      const dark = PAPERS.find(([col]) => col === paperColor)?.[2];
+      const better = dark && brushColor === BLACK ? WHITE : paperColor === WHITE && brushColor === WHITE ? BLACK : null;
+      if (better) inkRow.querySelector(`[data-ink="${better}"]`).click();
+    };
+    markPaper();
+    matchInk();
+    paperBtn.addEventListener('click', () => showPapers(paperRow.hidden));
+    paperRow.querySelectorAll('.paper').forEach(btn => btn.addEventListener('click', () => {
+      paperColor = btn.dataset.paper;
+      inkVersion += 1;
+      redraw();
+      markPaper();
+      showPapers(false);
+      matchInk();
+    }));
+
+    root.querySelector('#draw-undo-btn').addEventListener('click', () => { strokes.pop(); inkVersion += 1; redraw(); });
     root.querySelector('#draw-clear-btn').addEventListener('click', () => {
       // Kept as a step in the history, so Undo brings the sketch back
-      if (hasInk()) { strokes.push({ clear: true }); redraw(); }
+      if (hasInk()) { strokes.push({ clear: true }); inkVersion += 1; redraw(); }
     });
 
     const doneBtn = root.querySelector('#draw-done-btn');
-    const send = submitOnce(doneBtn, opts.onSubmit);
+    const send = submitOnce(doneBtn, opts.onSubmit, () => timed && Date.now() >= endsAt);
     const finish = () => {
       clearInterval(timerInterval);
       send(hasInk() ? exportDrawing() : '');
@@ -569,7 +637,24 @@
       if (!hasInk() && !(timed && Date.now() >= endsAt)) { toastFn('Draw something first, even a squiggle!', 'error'); return; }
       finish();
     });
-    saveDraft = opts.onDraft || null;
+
+    // Save the sketch as it grows, so a bad connection at the buzzer can't lose it
+    if (opts.onDraft) {
+      let savedVersion = 0;
+      let savingSince = 0;
+      saveDraft = async () => {
+        if (inkVersion === savedVersion || Date.now() - savingSince < DRAFT_STUCK_MS) return;
+        const version = inkVersion;
+        const startedAt = savingSince = Date.now();
+        keepSketch(opts.sketchKey);
+        try {
+          await opts.onDraft(hasInk() ? exportDrawing() : '');
+          savedVersion = Math.max(savedVersion, version);
+        } catch { /* the next round tries again */ }
+        if (savingSince === startedAt) savingSince = 0;
+      };
+      draftInterval = setInterval(saveDraft, DRAFT_EVERY_MS);
+    }
 
     if (timed) {
       const pill = root.querySelector('#draw-timer-pill');
@@ -603,6 +688,14 @@
         </div>
       </div>
     `;
+    // A picture that fails to load on weak wifi gets a few more chances
+    const img = root.querySelector('.guess-frame img');
+    let reloads = 0;
+    if (img && opts.imageSrc.startsWith('/')) {
+      img.addEventListener('error', () => {
+        if (reloads < 5) setTimeout(() => { reloads += 1; img.src = `${opts.imageSrc}?try=${reloads}`; }, 1000);
+      });
+    }
     const input = root.querySelector('#caption-input');
     const btn = root.querySelector('#caption-submit-btn');
     armExit(root, opts.onExit);
@@ -732,15 +825,17 @@
       try { canvas.setPointerCapture(e.pointerId); } catch {}
       const pt = getPos(e);
       strokes.push({ color: brushColor, size: brushSize, pts: [pt] });
-      drawLine(pt, pt, brushColor, brushSize);
+      inkVersion += 1;
+      drawLine(pt, pt, inkOf(strokes[strokes.length - 1]), brushSize);
     });
     canvas.addEventListener('pointermove', e => {
       const stroke = strokes[strokes.length - 1];
       if (e.pointerId !== penId || !stroke || !stroke.pts) return;
       e.preventDefault();
       const pt = getPos(e);
-      drawLine(stroke.pts[stroke.pts.length - 1], pt, stroke.color, stroke.size);
+      drawLine(stroke.pts[stroke.pts.length - 1], pt, inkOf(stroke), stroke.size);
       stroke.pts.push(pt);
+      inkVersion += 1;
     });
     const lift = e => { if (e.pointerId === penId) penId = null; };
     canvas.addEventListener('pointerup', lift);
@@ -760,14 +855,31 @@
     return strokes.slice(strokes.map(s => !!s.clear).lastIndexOf(true) + 1);
   }
 
+  function inkOf(stroke) {
+    return stroke.color === ERASER ? paperColor : stroke.color;
+  }
+
   function hasInk() {
-    return visibleStrokes().some(s => s.color !== ERASER);
+    return visibleStrokes().some(s => inkOf(s) !== paperColor);
   }
 
   function redraw() {
-    canvasCtx.fillStyle = '#FFFFFF';
+    canvasCtx.fillStyle = paperColor;
     canvasCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    visibleStrokes().forEach(s => s.pts.forEach((pt, i) => drawLine(s.pts[Math.max(0, i - 1)], pt, s.color, s.size)));
+    visibleStrokes().forEach(s => s.pts.forEach((pt, i) => drawLine(s.pts[Math.max(0, i - 1)], pt, inkOf(s), s.size)));
+  }
+
+  /** The sketch also stays in this tab, so a reloaded page picks up where it left off. */
+  function keepSketch(key) {
+    try { sessionStorage.setItem('hw_sketch', JSON.stringify({ key, strokes, paper: paperColor })); } catch {}
+  }
+
+  function loadSketch(key) {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem('hw_sketch'));
+      if (key && kept.key === key) return { strokes: kept.strokes, paper: kept.paper || WHITE };
+    } catch {}
+    return { strokes: [], paper: WHITE };
   }
 
   function exportDrawing() {

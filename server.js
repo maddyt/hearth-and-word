@@ -421,7 +421,7 @@ function advanceDraw(room, force = false) {
       const p = dr.order[idx];
       const content = type === 'prompt'
         ? TELESTRATIONS_PROMPTS[Math.floor(Math.random() * TELESTRATIONS_PROMPTS.length)]
-        : (type === 'draw' && dr.drafts[p.id]) || '';
+        : (type === 'draw' && dr.drafts[p.id]?.content) || '';
       entriesFor(idx)[dr.step] = { type, content, skipped: !content, authorId: p.id, authorName: p.name, authorColor: p.color };
     }
     force = false;
@@ -1327,11 +1327,15 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 200, { ok: true, late: true, state: sanitizeRoomForPlayer(room, player.id) });
         }
         const type = drawStepType(dr.step);
-        const content = type === 'draw' ? cleanDrawing(body.content) : String(body.content || '').trim().slice(0, 120);
+        let content = type === 'draw' ? cleanDrawing(body.content) : String(body.content || '').trim().slice(0, 120);
         if (body.draft) {
-          if (type === 'draw') dr.drafts[player.id] = content;
+          // Saves can overtake each other on a slow connection; keep the newest
+          const savedAt = Number(body.savedAt) || 0;
+          if (type === 'draw' && savedAt >= (dr.drafts[player.id]?.savedAt || 0)) dr.drafts[player.id] = { content, savedAt };
           return sendJson(res, 200, { ok: true });
         }
+        // An empty page at time-up (say, after a reload) never replaces a saved sketch
+        if (type === 'draw' && !content) content = dr.drafts[player.id]?.content || '';
         dr.chains[drawChainIndex(myIdx, dr.step, dr.order.length)].entries[dr.step] = {
           type,
           content,
